@@ -1,36 +1,58 @@
 # ATS - B_Phase 1 (Backend)
 
 .NET 8 Web API and SQL Server scripts for the Application Tracking System, Phase 1.
+The structure follows the company's TechEff backend (Api → Logic → Repository, EF Core, AutoMapper, Serilog).
 The frontend lives in the separate **ATS - F_Phase 1** folder.
 
 ## Structure
 
 ```
 ATS - B_Phase 1/
-├── Ats.sln                 ← open in Visual Studio
-├── Api/                    HTTP layer: controllers, middleware, sign-in, Swagger, settings
-├── Logic/                  Business rules, validation, DTOs (no HTTP, no SQL)
-├── Repository/             Data access: SQL Server (ADO.NET) + in-memory dev store
-└── Database/               SQL scripts (run in SSMS)
+├── Ats.sln                        ← open in Visual Studio
+├── Ats.Api/                       HTTP layer
+│   ├── Controllers/               RequisitionsController, UsersController
+│   ├── Middleware/                DevHeaderAuthMiddleware (temporary sign-in)
+│   ├── AttributeFilters/          [AuthorizeUser]
+│   ├── Properties/                launchSettings.json (http profile, port 5001)
+│   ├── MappingProfile.cs          AutoMapper: entity → DTO
+│   ├── Program.cs
+│   └── appsettings*.json
+├── Ats.Api.Logic/                 Business rules
+│   ├── Abstractions/              IRequisitionService, IUserService
+│   ├── Services/                  RequisitionService, UserService
+│   ├── Requests/                  Request bodies (CreateRequisitionRequest, ...)
+│   ├── Responses/                 UserDetail (signed-in user), ErrorResponse
+│   ├── DTO/                       RequisitionDto, UserSummaryDto
+│   ├── Helpers/                   CurrentUserContextHelper, ValidationErrors
+│   ├── Extensions/                AddAtsApiLogic(), LoggerExtensions (CreateHttpException)
+│   ├── CustomExceptions/          DataNotFound (404), ValidationFailed (400), Forbidden (403), NotSignedIn (401)
+│   └── Common/Constants/          RoleCodes, RequisitionStatus, limits
+├── Ats.Api.Repository/            Data access (EF Core)
+│   ├── ApplicationDbContext.cs
+│   ├── Abstractions/              IApplicationDbContext
+│   ├── Models/                    Role, User, Requisition, AuditLog (one class per table)
+│   ├── Extensions/                AddAtsApiRepository()
+│   └── Options/                   AtsApiDataOptions
+└── Database/                      SQL scripts (run in SSMS)
 ```
 
-References run one way: **Api → Logic → Repository**. Api also references Repository only to register its classes in `Program.cs`.
+References run one way: **Ats.Api → Ats.Api.Logic → Ats.Api.Repository**.
 
-| Project | Folder | Contents |
-| --- | --- | --- |
-| Ats.Api | `Api/` | `Controllers/` (RequisitionsController, UsersController), `Middleware/` (error handling, dev sign-in), `Auth/`, `Program.cs`, `appsettings*.json` |
-| Ats.Logic | `Logic/` | `Requisitions/` (RequisitionService = rules, RequisitionModels = DTOs and requests), `Users/` (UserService), `Auth/` (CurrentUser), `Common/` (errors) |
-| Ats.Repository | `Repository/` | `Requisitions/` (SqlRequisitionRepository), `Users/` (SqlUserRepository), `Data/` (connection, helpers), `InMemory/` (dev store) |
+## How to add a new screen's API (same pattern as Requisitions)
+
+1. **Repository:** add an entity class per table in `Models/` (with `[Table("...")]`), add its `DbSet` to `IApplicationDbContext` and `ApplicationDbContext`.
+2. **Logic:** add request classes in `Requests/`, DTOs in `DTO/`, the interface in `Abstractions/` and the service in `Services/`. Register it in `Extensions/RegistrationExtensions.cs`. Throw the custom exceptions for business errors.
+3. **Api:** add the entity → DTO maps to `MappingProfile.cs`, and a controller with `[AuthorizeUser]` and a `try/catch` that returns `_log.CreateHttpException(...)`.
+
+The tables are created by the SQL scripts, not by EF migrations, so keep the entity classes matching the scripts.
 
 ## Run
 
-1. **Database:** create an empty database with any name (for example `ATS_Local_NK`) and **select it** in the SSMS database dropdown. Then run `01` → `02` → `03` for the full schema with sample data, or only `04`, which covers just the Requisitions page. The scripts run in whichever database is selected and refuse to run in `master`.
-2. **Connection:** set `ConnectionStrings:Ats` in `Api/appsettings.Development.json`, using your database name in `Database=...`.
-3. **Start:** open `Ats.sln`, set **Ats.Api** as the startup project, choose the **http** profile and press F5. Swagger opens at `http://localhost:5001/swagger`. The API runs on plain HTTP locally, so no certificate is needed, and the frontend calls this address by default.
-   - No SQL Server yet? Choose the **inmemory** profile to run with built-in sample data.
-   - From the command line: `dotnet run --project Api --launch-profile http`.
+1. **Database:** select your database (for example `ATS_Local_NK`) in SSMS and run `01` → `02` → `03`, or only `04` for the Requisitions page.
+2. **Connection:** set `ConnectionStrings:Ats` in `Ats.Api/appsettings.Development.json`.
+3. **Start:** open `Ats.sln`, set **Ats.Api** as the startup project, choose the **http** profile and press F5. Swagger opens at `http://localhost:5001/swagger`.
 
-NuGet packages: Microsoft.Data.SqlClient (Repository), Microsoft.Extensions.Logging.Abstractions (Logic), Swashbuckle.AspNetCore (Api).
+NuGet packages: EF Core SqlServer 8.0.5 (Repository), AutoMapper 13.0.1 (Logic, Api), Serilog.AspNetCore 8.0.1 and Swashbuckle.AspNetCore (Api).
 
 ## Database scripts
 
@@ -39,9 +61,9 @@ NuGet packages: Microsoft.Data.SqlClient (Repository), Microsoft.Extensions.Logg
 | `01_create_schema.sql` | Dev, test, prod | All 18 tables, sequence, indexes. **Drops ATS tables first; never re-run on production after go-live.** |
 | `02_reference_data.sql` | Dev, test, prod | Lookup values (roles, statuses, stages, sources, portals) |
 | `03_sample_data.sql` | Dev, test | Sample users, requisitions, JDs, candidates, interviews, history |
-| `04_requisitions_module.sql` | Any | Requisitions page only. Creates only what is missing, so it is safe on its own or after 01–03. |
+| `04_requisitions_module.sql` | Any | Requisitions page only. Creates only what is missing. |
 
-Sample users: `hrmanager` (HR Manager), `anil`, `priya`, `kiran` (Recruiters). The password hashes are placeholders; set real ones through the application.
+Sample users: `hrmanager` (HR Manager), `anil`, `priya`, `kiran` (Recruiters).
 
 ## Requisition API
 
@@ -56,8 +78,7 @@ Sample users: `hrmanager` (HR Manager), `anil`, `priya`, `kiran` (Recruiters). T
 | GET | `/api/auth/me` | Both | Signed-in user |
 | GET | `/api/dev/users` | Development only | Users for the "Sign in as" picker |
 
-- **On create**, the REQ code comes from the database sequence (REQ-106, REQ-107…). Status starts as Open, and CreatedBy, CreatedOn and an AuditLog row are written in one transaction.
-- **Validation:** job title is required (max 150 characters), location is required (max 100), and openings must be a whole number from 1 to 999.
-- **Errors** are returned as `{ "message", "errors": { "field": ["..."] } }`.
+- **On create**, the REQ code comes from the database sequence (REQ-106, REQ-107…). Status starts as Open; the requisition and its AuditLog row are saved in one transaction.
+- **Errors** are returned as `{ "code", "message", "details", "errors": { "field": ["..."] } }`. `details` (the underlying error) is filled for unexpected errors in Development only.
 
-**Temporary sign-in:** until username/password login (T08) is built, the API reads the user from the `X-User-Id` header. This is allowed only when `DevAuth:Enabled` is true in Development; the API refuses to start with it on elsewhere.
+**Temporary sign-in:** until the real login (T08) is built, the API reads the user from the `X-User-Id` header. This is allowed only when `DevAuth:Enabled` is true in Development; the API refuses to start with it on elsewhere.

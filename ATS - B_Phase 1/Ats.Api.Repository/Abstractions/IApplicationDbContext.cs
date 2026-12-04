@@ -1,0 +1,21 @@
+using Ats.Api.Repository.Models;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+
+namespace Ats.Api.Repository
+{
+    public interface IApplicationDbContext
+    {
+        DbSet<TEntity> Set<TEntity>() where TEntity : class;
+        int SaveChanges();
+        Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
+
+        /// <summary>Used to run several SaveChanges calls in one transaction.</summary>
+        DatabaseFacade Database { get; }
+
+        DbSet<Role> Roles { get; set; }
+        DbSet<User> Users { get; set; }
+        DbSet<Requisition> Requisitions { get; set; }
+        DbSet<AuditLog> AuditLogs { get; set; }
+    }
+}

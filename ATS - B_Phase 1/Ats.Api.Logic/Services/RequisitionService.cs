@@ -1,0 +1,238 @@
+using Ats.Api.Logic.Abstractions;
+using Ats.Api.Logic.Common.Constants;
+using Ats.Api.Logic.CustomExceptions;
+using Ats.Api.Logic.DTO;
+using Ats.Api.Logic.Helpers;
+using Ats.Api.Logic.Requests;
+using Ats.Api.Repository;
+using Ats.Api.Repository.Models;
+using AutoMapper;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+
+namespace Ats.Api.Logic.Services
+{
+    /// <summary>
+    /// Business rules for requisitions:
+    /// - Recruiters see and change only their own requisitions; the HR Manager sees all.
+    /// - A recruiter's new requisition is assigned to themselves; the HR Manager must choose an active recruiter.
+    /// - Only the HR Manager can reassign a requisition.
+    /// - Another recruiter's requisition answers 404, so IDs of other people's work are not revealed.
+    /// - Every create, status change and reassign writes an AuditLog row in the same transaction.
+    /// </summary>
+    public class RequisitionService : IRequisitionService
+    {
+        private readonly IApplicationDbContext _context;
+        private readonly ILogger<RequisitionService> _log;
+        private readonly IMapper _mapper;
+
+        public RequisitionService(
+            IApplicationDbContext context,
+            ILogger<RequisitionService> log,
+            IMapper mapper)
+        {
+            _context = context;
+            _log = log;
+            _mapper = mapper;
+        }
+
+        public async Task<List<RequisitionDto>> GetRequisitionsAsync(int? recruiterUserId, CancellationToken ct)
+        {
+            var me = CurrentUserContextHelper.GetRequiredUser();
+            var filterUserId = me.IsHrManager ? recruiterUserId : me.UserId;
+
+            var requisitions = await _context.Requisitions
+                .Include(r => r.Recruiter)
+                .Where(r => !r.IsDeleted && (filterUserId == null || r.RecruiterUserId == filterUserId))
+                .OrderByDescending(r => r.RequisitionId)
+                .ToListAsync(ct);
+
+            return _mapper.Map<List<RequisitionDto>>(requisitions);
+        }
+
+        public async Task<RequisitionDto> GetRequisitionAsync(int requisitionId, CancellationToken ct)
+        {
+            var requisition = await GetVisibleRequisitionAsync(requisitionId, ct);
+            return _mapper.Map<RequisitionDto>(requisition);
+        }
+
+        public async Task<RequisitionDto> CreateRequisitionAsync(CreateRequisitionRequest? request, CancellationToken ct)
+        {
+            var me = CurrentUserContextHelper.GetRequiredUser();
+            if (request is null)
+            {
+                throw new ValidationFailedException(new Dictionary<string, string[]>(), "The request body is missing or not valid JSON.");
+            }
+
+            var errors = new ValidationErrors();
+            var title = request.Title?.Trim() ?? string.Empty;
+            var location = request.Location?.Trim() ?? string.Empty;
+
+            if (title.Length == 0) errors.Add("title", "Enter the job title.");
+            else if (title.Length > RequisitionLimits.TitleMax) errors.Add("title", $"Keep the job title under {RequisitionLimits.TitleMax} characters.");
+
+            if (location.Length == 0) errors.Add("location", "Enter the location.");
+            else if (location.Length > RequisitionLimits.LocationMax) errors.Add("location", $"Keep the location under {RequisitionLimits.LocationMax} characters.");
+
+            if (request.Openings is null) errors.Add("openings", "Enter the number of openings.");
+            else if (request.Openings < RequisitionLimits.OpeningsMin || request.Openings > RequisitionLimits.OpeningsMax)
+                errors.Add("openings", $"Openings must be between {RequisitionLimits.OpeningsMin} and {RequisitionLimits.OpeningsMax}.");
+
+            int recruiterUserId;
+            if (me.IsHrManager)
+            {
+                if (request.RecruiterUserId is null)
+                {
+                    errors.Add("recruiterUserId", "Choose the recruiter for this requisition.");
+                    recruiterUserId = 0;
+                }
+                else
+                {
+                    recruiterUserId = request.RecruiterUserId.Value;
+                    if (!await IsActiveRecruiterAsync(recruiterUserId, ct))
+                    {
+                        errors.Add("recruiterUserId", "Choose an active recruiter.");
+                    }
+                }
+            }
+            else
+            {
+                if (request.RecruiterUserId is not null && request.RecruiterUserId != me.UserId)
+                {
+                    throw new ForbiddenException("Recruiters can only create requisitions for themselves.");
+                }
+                recruiterUserId = me.UserId;
+            }
+
+            errors.ThrowIfAny();
+
+            var requisition = new Requisition
+            {
+                Title = title,
+                Location = location,
+                Openings = (short)request.Openings!.Value,
+                Status = RequisitionStatus.Open,
+                RecruiterUserId = recruiterUserId,
+                HireType = HireTypes.Internal,
+                IsDeleted = false,
+                CreatedBy = me.UserId
+            };
+
+            await using (var transaction = await _context.Database.BeginTransactionAsync(ct))
+            {
+                _context.Requisitions.Add(requisition);
+                await _context.SaveChangesAsync(ct); // RequisitionId, ReqCode and CreatedOn come back from the database
+
+                AddAudit(requisition.RequisitionId, AuditActions.Create,
+                    $"{requisition.ReqCode} created: {title}, {location}, {requisition.Openings} opening(s)", me.UserId);
+                await _context.SaveChangesAsync(ct);
+
+                await transaction.CommitAsync(ct);
+            }
+
+            _log.LogInformation("Requisition {ReqCode} created by user {UserId} for recruiter {RecruiterUserId}",
+                requisition.ReqCode, me.UserId, recruiterUserId);
+            return await GetRequisitionAsync(requisition.RequisitionId, ct);
+        }
+
+        public async Task<RequisitionDto> UpdateStatusAsync(int requisitionId, UpdateRequisitionStatusRequest? request, CancellationToken ct)
+        {
+            var me = CurrentUserContextHelper.GetRequiredUser();
+            var status = request?.Status?.Trim();
+            var match = RequisitionStatus.All.FirstOrDefault(s => string.Equals(s, status, StringComparison.OrdinalIgnoreCase));
+            if (match is null)
+            {
+                var errors = new ValidationErrors();
+                errors.Add("status", $"Status must be one of: {string.Join(", ", RequisitionStatus.All)}.");
+                errors.ThrowIfAny();
+            }
+
+            var requisition = await GetVisibleRequisitionAsync(requisitionId, ct, track: true);
+            if (requisition.Status == match)
+            {
+                return await GetRequisitionAsync(requisitionId, ct);
+            }
+
+            var oldStatus = requisition.Status;
+            requisition.Status = match!;
+            requisition.ModifiedBy = me.UserId;
+            requisition.ModifiedOn = DateTime.UtcNow;
+            AddAudit(requisitionId, AuditActions.Update, $"Status set to {match}", me.UserId);
+            await _context.SaveChangesAsync(ct); // one SaveChanges = one transaction
+
+            _log.LogInformation("Requisition {ReqCode} status {Old} -> {New} by user {UserId}",
+                requisition.ReqCode, oldStatus, match, me.UserId);
+            return await GetRequisitionAsync(requisitionId, ct);
+        }
+
+        public async Task<RequisitionDto> AssignRecruiterAsync(int requisitionId, AssignRecruiterRequest? request, CancellationToken ct)
+        {
+            var me = CurrentUserContextHelper.GetRequiredUser();
+            if (!me.IsHrManager)
+            {
+                throw new ForbiddenException("Only the HR Manager can reassign a requisition.");
+            }
+
+            var errors = new ValidationErrors();
+            if (request?.RecruiterUserId is null)
+            {
+                errors.Add("recruiterUserId", "Choose the recruiter.");
+            }
+            else if (!await IsActiveRecruiterAsync(request.RecruiterUserId.Value, ct))
+            {
+                errors.Add("recruiterUserId", "Choose an active recruiter.");
+            }
+            errors.ThrowIfAny();
+
+            var newRecruiterId = request!.RecruiterUserId!.Value;
+            var requisition = await GetVisibleRequisitionAsync(requisitionId, ct, track: true);
+            if (requisition.RecruiterUserId == newRecruiterId)
+            {
+                return await GetRequisitionAsync(requisitionId, ct);
+            }
+
+            var oldRecruiterId = requisition.RecruiterUserId;
+            requisition.RecruiterUserId = newRecruiterId;
+            requisition.ModifiedBy = me.UserId;
+            requisition.ModifiedOn = DateTime.UtcNow;
+            AddAudit(requisitionId, AuditActions.Update, $"Recruiter set to user {newRecruiterId}", me.UserId);
+            await _context.SaveChangesAsync(ct);
+
+            _log.LogInformation("Requisition {ReqCode} reassigned {Old} -> {New} by user {UserId}",
+                requisition.ReqCode, oldRecruiterId, newRecruiterId, me.UserId);
+            return await GetRequisitionAsync(requisitionId, ct);
+        }
+
+        private async Task<Requisition> GetVisibleRequisitionAsync(int requisitionId, CancellationToken ct, bool track = false)
+        {
+            var me = CurrentUserContextHelper.GetRequiredUser();
+            // Tracked loads (for updates) skip the Recruiter navigation so changing RecruiterUserId is not
+            // confused by an already-loaded recruiter; read-only loads include it for RecruiterName.
+            IQueryable<Requisition> query = track
+                ? _context.Requisitions.AsTracking()
+                : _context.Requisitions.Include(r => r.Recruiter);
+
+            var requisition = await query.FirstOrDefaultAsync(r => r.RequisitionId == requisitionId && !r.IsDeleted, ct);
+            if (requisition is null || (me.IsRecruiter && requisition.RecruiterUserId != me.UserId))
+            {
+                throw new DataNotFoundException("The requisition was not found.");
+            }
+            return requisition;
+        }
+
+        private Task<bool> IsActiveRecruiterAsync(int userId, CancellationToken ct) =>
+            _context.Users.AnyAsync(u => u.UserId == userId && u.IsActive && u.Role.RoleCode == RoleCodes.Recruiter, ct);
+
+        private void AddAudit(int requisitionId, string action, string summary, int changedBy)
+        {
+            _context.AuditLogs.Add(new AuditLog
+            {
+                EntityName = AuditActions.EntityRequisition,
+                EntityId = requisitionId,
+                Action = action,
+                Summary = summary.Length > 1000 ? summary[..1000] : summary,
+                ChangedBy = changedBy
+            });
+        }
+    }
+}
