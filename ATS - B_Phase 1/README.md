@@ -24,11 +24,11 @@ References run one way: **Api → Logic → Repository**. Api also references Re
 
 ## Run
 
-1. **Database:** in SSMS, run `Database/04_requisitions_module.sql`, which covers only the Requisitions page. Or run `01` → `02` → `03` for the full schema with sample data.
-2. **Connection:** set `ConnectionStrings:Ats` in `Api/appsettings.Development.json`.
-3. **Start:** open `Ats.sln`, set **Ats.Api** as the startup project, choose the **https** profile and press F5. Swagger opens at `https://localhost:7001/swagger`.
+1. **Database:** create an empty database with any name (for example `ATS_Local_NK`) and **select it** in the SSMS database dropdown. Then run `01` → `02` → `03` for the full schema with sample data, or only `04`, which covers just the Requisitions page. The scripts run in whichever database is selected and refuse to run in `master`.
+2. **Connection:** set `ConnectionStrings:Ats` in `Api/appsettings.Development.json`, using your database name in `Database=...`.
+3. **Start:** open `Ats.sln`, set **Ats.Api** as the startup project, choose the **http** profile and press F5. Swagger opens at `http://localhost:5001/swagger`. The API runs on plain HTTP locally, so no certificate is needed, and the frontend calls this address by default.
    - No SQL Server yet? Choose the **inmemory** profile to run with built-in sample data.
-   - From the command line: `dotnet run --project Api --launch-profile https`.
+   - From the command line: `dotnet run --project Api --launch-profile http`.
 
 NuGet packages: Microsoft.Data.SqlClient (Repository), Microsoft.Extensions.Logging.Abstractions (Logic), Swashbuckle.AspNetCore (Api).
 

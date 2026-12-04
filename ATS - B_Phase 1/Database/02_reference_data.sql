@@ -5,9 +5,14 @@
    ===================================================================== */
 SET NOCOUNT ON;
 GO
-USE ATS;
+/* Runs in the CURRENT database. In SSMS, select your ATS database (e.g. ATS_Local_NK)
+   in the database dropdown first, or use: sqlcmd -d ATS_Local_NK ... */
+IF DB_NAME() IN (N'master', N'model', N'msdb', N'tempdb')
+BEGIN
+    RAISERROR('Select your ATS database (e.g. ATS_Local_NK) before running this script. Nothing was changed.', 16, 1);
+    SET NOEXEC ON;  -- skip the rest of the script
+END;
 GO
-
 INSERT INTO dbo.Roles (RoleId, RoleCode, RoleName) VALUES
     (1, 'RECRUITER',  N'Recruiter'),
     (2, 'HR_MANAGER', N'HR Manager');
@@ -53,4 +58,7 @@ INSERT INTO dbo.JobPortals (PortalId, Name, SortOrder) VALUES
 GO
 
 PRINT 'Reference data loaded.';
+GO
+
+SET NOEXEC OFF;  -- re-enable execution for this session
 GO

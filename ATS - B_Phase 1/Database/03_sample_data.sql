@@ -15,9 +15,14 @@
    ===================================================================== */
 SET NOCOUNT ON;
 GO
-USE ATS;
+/* Runs in the CURRENT database. In SSMS, select your ATS database (e.g. ATS_Local_NK)
+   in the database dropdown first, or use: sqlcmd -d ATS_Local_NK ... */
+IF DB_NAME() IN (N'master', N'model', N'msdb', N'tempdb')
+BEGIN
+    RAISERROR('Select your ATS database (e.g. ATS_Local_NK) before running this script. Nothing was changed.', 16, 1);
+    SET NOEXEC ON;  -- skip the rest of the script
+END;
 GO
-
 BEGIN TRANSACTION;
 
 DECLARE @Today DATE = CAST(GETDATE() AS DATE);
@@ -204,4 +209,7 @@ UNION ALL SELECT 'Interviews',            COUNT(*) FROM dbo.Interviews
 UNION ALL SELECT 'ApplicationRemarks',    COUNT(*) FROM dbo.ApplicationRemarks
 UNION ALL SELECT 'StatusHistory',         COUNT(*) FROM dbo.StatusHistory
 UNION ALL SELECT 'KpiTargets',            COUNT(*) FROM dbo.KpiTargets;
+GO
+
+SET NOEXEC OFF;  -- re-enable execution for this session
 GO

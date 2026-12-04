@@ -2,19 +2,20 @@
    ATS Phase 1 - Database schema
    Target : Microsoft SQL Server 2017 or later
    Run    : 01_create_schema.sql -> 02_reference_data.sql -> 03_sample_data.sql
-   Note   : Re-runnable. Drops and recreates all ATS tables in database [ATS].
+   Note   : Re-runnable. Drops and recreates all ATS tables in the current database.
             Do NOT run against production after go-live.
    ===================================================================== */
 SET NOCOUNT ON;
 GO
 
-IF DB_ID(N'ATS') IS NULL
-    CREATE DATABASE ATS;
+/* Runs in the CURRENT database. In SSMS, select your ATS database (e.g. ATS_Local_NK)
+   in the database dropdown first, or use: sqlcmd -d ATS_Local_NK ... */
+IF DB_NAME() IN (N'master', N'model', N'msdb', N'tempdb')
+BEGIN
+    RAISERROR('Select your ATS database (e.g. ATS_Local_NK) before running this script. Nothing was changed.', 16, 1);
+    SET NOEXEC ON;  -- skip the rest of the script
+END;
 GO
-
-USE ATS;
-GO
-
 /* ---------- Drop in reverse dependency order (re-run safety) ---------- */
 DROP TABLE IF EXISTS dbo.AuditLog;
 DROP TABLE IF EXISTS dbo.KpiTargets;
@@ -321,4 +322,7 @@ CREATE INDEX IX_AuditLog_Entity ON dbo.AuditLog (EntityName, EntityId, ChangedOn
 GO
 
 PRINT 'ATS schema created: 18 tables + 1 sequence.';
+GO
+
+SET NOEXEC OFF;  -- re-enable execution for this session
 GO
