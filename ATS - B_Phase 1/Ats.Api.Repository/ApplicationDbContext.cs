@@ -13,6 +13,8 @@ namespace Ats.Api.Repository
         public DbSet<User> Users { get; set; }
         public DbSet<Requisition> Requisitions { get; set; }
         public DbSet<AuditLog> AuditLogs { get; set; }
+        public DbSet<JobDescription> JobDescriptions { get; set; }
+        public DbSet<Document> Documents { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -35,6 +37,26 @@ namespace Ats.Api.Repository
                     .WithMany()
                     .HasForeignKey(e => e.RecruiterUserId)
                     .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<JobDescription>(entity =>
+            {
+                entity.HasIndex(e => e.RequisitionId).IsUnique();
+                entity.Property(e => e.CreatedOn).HasDefaultValueSql("(SYSUTCDATETIME())");
+                entity.HasOne(e => e.Requisition)
+                    .WithOne(r => r.JobDescription)
+                    .HasForeignKey<JobDescription>(e => e.RequisitionId)
+                    .OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne(e => e.JdDocument)
+                    .WithMany()
+                    .HasForeignKey(e => e.JdDocumentId)
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<Document>(entity =>
+            {
+                entity.HasIndex(e => e.StoredFileName).IsUnique();
+                entity.Property(e => e.UploadedOn).HasDefaultValueSql("(SYSUTCDATETIME())");
             });
 
             modelBuilder.Entity<AuditLog>(entity =>

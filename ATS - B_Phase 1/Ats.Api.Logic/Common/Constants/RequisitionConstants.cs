@@ -21,11 +21,15 @@ namespace Ats.Api.Logic.Common.Constants
     public static class HireTypes
     {
         public const string Internal = "Internal";
+        public const string Client = "Client";
+
+        public static readonly IReadOnlyList<string> All = [Internal, Client];
     }
 
     public static class AuditActions
     {
         public const string EntityRequisition = "Requisition";
+        public const string EntityJobDescription = "JobDescription";
         public const string Create = "Create";
         public const string Update = "Update";
     }

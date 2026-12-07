@@ -1,4 +1,5 @@
 using Ats.Api.Logic.Abstractions;
+using Ats.Api.Logic.Options;
 using Ats.Api.Logic.Services;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -11,6 +12,10 @@ namespace Ats.Api.Logic.Extensions
         {
             services.AddScoped<IUserService, UserService>();
             services.AddScoped<IRequisitionService, RequisitionService>();
+            services.AddScoped<IJobDescriptionService, JobDescriptionService>();
+
+            services.Configure<FileStorageOptions>(configuration.GetSection(FileStorageOptions.SectionName));
+            services.AddSingleton<IFileStorageService, LocalFileStorageService>();
 
             return services;
         }

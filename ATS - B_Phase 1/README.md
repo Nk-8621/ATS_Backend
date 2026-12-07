@@ -82,3 +82,15 @@ Sample users: `hrmanager` (HR Manager), `anil`, `priya`, `kiran` (Recruiters).
 - **Errors** are returned as `{ "code", "message", "details", "errors": { "field": ["..."] } }`. `details` (the underlying error) is filled for unexpected errors in Development only.
 
 **Temporary sign-in:** until the real login (T08) is built, the API reads the user from the `X-User-Id` header. This is allowed only when `DevAuth:Enabled` is true in Development; the API refuses to start with it on elsewhere.
+
+## Job Description API
+
+| Method | Path | Who | Notes |
+| --- | --- | --- | --- |
+| GET | `/api/job-descriptions` | Both | Visible requisitions with `hasJd` and `jdFileName` |
+| GET | `/api/requisitions/{id}/job-description` | Both | JD fields are null when no JD exists yet |
+| PUT | `/api/requisitions/{id}/job-description` | Both (own) | Creates or updates. `hireType` Internal/Client (client name required for Client); key skills or responsibilities required. |
+| POST | `/api/requisitions/{id}/job-description/file` | Both (own) | multipart, field `file`: PDF, DOC or DOCX up to 500 KB. Save the JD first. A new file replaces the old one. |
+
+- Hire type and client name are stored on the requisition.
+- Files are saved on the API server under `FileStorage:RootPath` (default `Ats.Api/App_Data/Uploads/JD/`) with a generated name; the `Documents` table keeps the original name, type and size. The file's first bytes are checked, so a renamed file of another type is rejected. A replaced file is marked deleted, not removed.

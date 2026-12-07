@@ -48,4 +48,7 @@ public partial class Requisition
 
     [ForeignKey(nameof(RecruiterUserId))]
     public virtual User Recruiter { get; set; } = null!;
+
+    /// <summary>The requisition's job description, if one has been added.</summary>
+    public virtual JobDescription? JobDescription { get; set; }
 }

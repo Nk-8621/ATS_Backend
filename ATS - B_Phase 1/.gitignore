@@ -4,3 +4,5 @@ obj/
 *.user
 *.suo
 appsettings.*.local.json
+# Uploaded files (JD, resumes) stored by the API during development
+App_Data/

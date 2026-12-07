@@ -17,5 +17,7 @@ namespace Ats.Api.Repository
         DbSet<User> Users { get; set; }
         DbSet<Requisition> Requisitions { get; set; }
         DbSet<AuditLog> AuditLogs { get; set; }
+        DbSet<JobDescription> JobDescriptions { get; set; }
+        DbSet<Document> Documents { get; set; }
     }
 }

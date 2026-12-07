@@ -1,0 +1,14 @@
+using Ats.Api.Logic.DTO;
+using Ats.Api.Logic.Requests;
+using Microsoft.AspNetCore.Http;
+
+namespace Ats.Api.Logic.Abstractions
+{
+    public interface IJobDescriptionService
+    {
+        Task<List<JdListItemDto>> GetJobDescriptionListAsync(CancellationToken ct);
+        Task<JobDescriptionDto> GetJobDescriptionAsync(int requisitionId, CancellationToken ct);
+        Task<JobDescriptionDto> SaveJobDescriptionAsync(int requisitionId, SaveJobDescriptionRequest? request, CancellationToken ct);
+        Task<JdFileDto> UploadJdFileAsync(int requisitionId, IFormFile? file, CancellationToken ct);
+    }
+}
