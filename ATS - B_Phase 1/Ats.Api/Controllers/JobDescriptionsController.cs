@@ -37,6 +37,24 @@ namespace Ats.Api.Controllers
             }
         }
 
+        /// <summary>"Add new": creates the requisition (REQ-10x with the role name) and its JD in one save.</summary>
+        [HttpPost("api/job-descriptions")]
+        [ProducesResponseType(typeof(JobDescriptionDto), StatusCodes.Status201Created)]
+        [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
+        [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]
+        public async Task<IActionResult> CreateRequisitionWithJobDescription([FromBody] CreateJobDescriptionRequest? request, CancellationToken ct)
+        {
+            try
+            {
+                var created = await _jobDescriptionService.CreateRequisitionWithJobDescriptionAsync(request, ct);
+                return StatusCode(StatusCodes.Status201Created, created);
+            }
+            catch (Exception ex)
+            {
+                return _log.CreateHttpException("Error in CreateRequisitionWithJobDescription API", ex);
+            }
+        }
+
         /// <summary>The JD of one requisition. JD fields are null when no JD exists yet.</summary>
         [HttpGet("api/requisitions/{requisitionId:int}/job-description")]
         [ProducesResponseType(typeof(JobDescriptionDto), StatusCodes.Status200OK)]

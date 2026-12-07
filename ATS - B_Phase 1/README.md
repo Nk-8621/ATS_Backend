@@ -62,6 +62,7 @@ NuGet packages: EF Core SqlServer 8.0.5 (Repository), AutoMapper 13.0.1 (Logic, 
 | `02_reference_data.sql` | Dev, test, prod | Lookup values (roles, statuses, stages, sources, portals) |
 | `03_sample_data.sql` | Dev, test | Sample users, requisitions, JDs, candidates, interviews, history |
 | `04_requisitions_module.sql` | Any | Requisitions page only. Creates only what is missing. |
+| `05_requisition_dates.sql` | Databases created before 7 Dec 2026 | Adds `StartDate` / `EndDate` to Requisitions and fills them for existing rows. Safe to run more than once. |
 
 Sample users: `hrmanager` (HR Manager), `anil`, `priya`, `kiran` (Recruiters).
 
@@ -71,13 +72,14 @@ Sample users: `hrmanager` (HR Manager), `anil`, `priya`, `kiran` (Recruiters).
 | --- | --- | --- | --- |
 | GET | `/api/requisitions[?recruiterUserId=]` | Both | Recruiters always get their own; the filter applies to the HR Manager only. Newest first. |
 | GET | `/api/requisitions/{id}` | Both | Another recruiter's requisition returns 404 |
-| POST | `/api/requisitions` | Both | `{ title, location, openings }`; the HR Manager also sends `recruiterUserId`. Returns 201 + the row. |
+| POST | `/api/requisitions` | Both | `{ title, location, openings }`; the HR Manager also sends `recruiterUserId`. Returns 201 + the row. The screen now creates requisitions through `POST /api/job-descriptions` instead. |
 | PATCH | `/api/requisitions/{id}/status` | Both (own) | `{ "status": "Open" \| "On hold" \| "Closed" }` |
 | PATCH | `/api/requisitions/{id}/recruiter` | HR Manager | `{ "recruiterUserId": n }` |
 | GET | `/api/users/recruiters` | Both | Active recruiters |
 | GET | `/api/auth/me` | Both | Signed-in user |
 | GET | `/api/dev/users` | Development only | Users for the "Sign in as" picker |
 
+- **Dates:** `startDate` is the day the requisition is created (India date); `endDate` is set when the status becomes Closed and cleared if it is reopened. The Requisitions page shows the duration for closed requisitions.
 - **On create**, the REQ code comes from the database sequence (REQ-106, REQ-107…). Status starts as Open; the requisition and its AuditLog row are saved in one transaction.
 - **Errors** are returned as `{ "code", "message", "details", "errors": { "field": ["..."] } }`. `details` (the underlying error) is filled for unexpected errors in Development only.
 
@@ -88,6 +90,7 @@ Sample users: `hrmanager` (HR Manager), `anil`, `priya`, `kiran` (Recruiters).
 | Method | Path | Who | Notes |
 | --- | --- | --- | --- |
 | GET | `/api/job-descriptions` | Both | Visible requisitions with `hasJd` and `jdFileName` |
+| POST | `/api/job-descriptions` | Both | **Add new**: role name (`title`), location, openings, `recruiterUserId` (HR Manager) + the JD fields. Creates REQ-10x and its JD in one transaction. Returns 201 + the JD. |
 | GET | `/api/requisitions/{id}/job-description` | Both | JD fields are null when no JD exists yet |
 | PUT | `/api/requisitions/{id}/job-description` | Both (own) | Creates or updates. `hireType` Internal/Client (client name required for Client); key skills or responsibilities required. |
 | POST | `/api/requisitions/{id}/job-description/file` | Both (own) | multipart, field `file`: PDF, DOC or DOCX up to 500 KB. Save the JD first. A new file replaces the old one. |

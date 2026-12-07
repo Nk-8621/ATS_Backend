@@ -134,8 +134,14 @@ CREATE TABLE dbo.Requisitions (
     CreatedOn        DATETIME2(0)   NOT NULL CONSTRAINT DF_Requisitions_CreatedOn DEFAULT (SYSUTCDATETIME()),
     ModifiedBy       INT            NULL CONSTRAINT FK_Requisitions_ModifiedBy REFERENCES dbo.Users(UserId),
     ModifiedOn       DATETIME2(0)   NULL,
+    -- Start = the day the requisition is created (India date); End = the day it is Closed (cleared if reopened)
+    StartDate        DATE           NOT NULL CONSTRAINT DF_Requisitions_StartDate DEFAULT (CAST(SWITCHOFFSET(SYSDATETIMEOFFSET(), '+05:30') AS DATE)),
+    EndDate          DATE           NULL,
     -- Client name is kept only for client hires (cleared when Internal)
-    CONSTRAINT CK_Requisitions_ClientName CHECK (HireType = 'Client' OR ClientName IS NULL)
+    CONSTRAINT CK_Requisitions_ClientName CHECK (HireType = 'Client' OR ClientName IS NULL),
+    -- End date only (and always) for a closed requisition, never before the start date
+    CONSTRAINT CK_Requisitions_EndDate CHECK ((Status = 'Closed' AND EndDate IS NOT NULL AND EndDate >= StartDate)
+                                           OR (Status <> 'Closed' AND EndDate IS NULL))
 );
 GO
 CREATE INDEX IX_Requisitions_Recruiter ON dbo.Requisitions (RecruiterUserId, IsDeleted) INCLUDE (Status, Openings);

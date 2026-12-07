@@ -8,6 +8,7 @@ namespace Ats.Api.Logic.Abstractions
     {
         Task<List<JdListItemDto>> GetJobDescriptionListAsync(CancellationToken ct);
         Task<JobDescriptionDto> GetJobDescriptionAsync(int requisitionId, CancellationToken ct);
+        Task<JobDescriptionDto> CreateRequisitionWithJobDescriptionAsync(CreateJobDescriptionRequest? request, CancellationToken ct);
         Task<JobDescriptionDto> SaveJobDescriptionAsync(int requisitionId, SaveJobDescriptionRequest? request, CancellationToken ct);
         Task<JdFileDto> UploadJdFileAsync(int requisitionId, IFormFile? file, CancellationToken ct);
     }

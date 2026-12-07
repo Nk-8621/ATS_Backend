@@ -38,12 +38,13 @@ SET IDENTITY_INSERT dbo.Users OFF;
 
 /* ---------------- Requisitions ---------------- */
 SET IDENTITY_INSERT dbo.Requisitions ON;
-INSERT INTO dbo.Requisitions (RequisitionId, ReqCode, Title, Location, Openings, Status, RecruiterUserId, HireType, ClientName, CreatedBy) VALUES
-    (1, 'REQ-101', N'SAP HCM Consultant',  N'Hyderabad', 2, 'Open', 2, 'Client',   N'Acme Retail',   1),
-    (2, 'REQ-102', N'Power BI Developer',  N'Hyderabad', 1, 'Open', 3, 'Internal', NULL,             1),
-    (3, 'REQ-103', N'Business Analyst',    N'Bengaluru', 3, 'Open', 4, 'Client',   N'Globex Pharma', 1),
-    (4, 'REQ-104', N'SAP Fiori Developer', N'Hyderabad', 2, 'Open', 2, 'Client',   N'Acme Retail',   1),
-    (5, 'REQ-105', N'HR Executive',        N'Hyderabad', 1, 'Open', 3, 'Internal', NULL,             1);
+-- StartDate is spread over the last few weeks so durations look realistic.
+INSERT INTO dbo.Requisitions (RequisitionId, ReqCode, Title, Location, Openings, Status, RecruiterUserId, HireType, ClientName, CreatedBy, StartDate) VALUES
+    (1, 'REQ-101', N'SAP HCM Consultant',  N'Hyderabad', 2, 'Open', 2, 'Client',   N'Acme Retail',   1, DATEADD(DAY, -30, CAST(GETDATE() AS DATE))),
+    (2, 'REQ-102', N'Power BI Developer',  N'Hyderabad', 1, 'Open', 3, 'Internal', NULL,             1, DATEADD(DAY, -21, CAST(GETDATE() AS DATE))),
+    (3, 'REQ-103', N'Business Analyst',    N'Bengaluru', 3, 'Open', 4, 'Client',   N'Globex Pharma', 1, DATEADD(DAY, -14, CAST(GETDATE() AS DATE))),
+    (4, 'REQ-104', N'SAP Fiori Developer', N'Hyderabad', 2, 'Open', 2, 'Client',   N'Acme Retail',   1, DATEADD(DAY, -10, CAST(GETDATE() AS DATE))),
+    (5, 'REQ-105', N'HR Executive',        N'Hyderabad', 1, 'Open', 3, 'Internal', NULL,             1, DATEADD(DAY, -3,  CAST(GETDATE() AS DATE)));
 SET IDENTITY_INSERT dbo.Requisitions OFF;
 
 -- Codes REQ-101..105 were inserted explicitly; continue the sequence after them.

@@ -80,7 +80,11 @@ BEGIN
         CreatedOn        DATETIME2(0)   NOT NULL CONSTRAINT DF_Requisitions_CreatedOn DEFAULT (SYSUTCDATETIME()),
         ModifiedBy       INT            NULL CONSTRAINT FK_Requisitions_ModifiedBy REFERENCES dbo.Users(UserId),
         ModifiedOn       DATETIME2(0)   NULL,
-        CONSTRAINT CK_Requisitions_ClientName CHECK (HireType = 'Client' OR ClientName IS NULL)
+        StartDate        DATE           NOT NULL CONSTRAINT DF_Requisitions_StartDate DEFAULT (CAST(SWITCHOFFSET(SYSDATETIMEOFFSET(), '+05:30') AS DATE)),
+        EndDate          DATE           NULL,
+        CONSTRAINT CK_Requisitions_ClientName CHECK (HireType = 'Client' OR ClientName IS NULL),
+        CONSTRAINT CK_Requisitions_EndDate CHECK ((Status = 'Closed' AND EndDate IS NOT NULL AND EndDate >= StartDate)
+                                               OR (Status <> 'Closed' AND EndDate IS NULL))
     );
     CREATE INDEX IX_Requisitions_Recruiter ON dbo.Requisitions (RecruiterUserId, IsDeleted) INCLUDE (Status, Openings);
 END;
@@ -124,15 +128,15 @@ END;
 GO
 
 /* ---------- How a requisition is created (what the API runs) ----------
-   ReqCode, Status ('Open'), HireType ('Internal'), IsDeleted (0) and CreatedOn
-   come from column defaults.
+   ReqCode, Status ('Open'), HireType ('Internal'), IsDeleted (0), CreatedOn and
+   StartDate (today, India date) come from column defaults. EndDate is set when Closed.
 
    INSERT INTO dbo.Requisitions (Title, Location, Openings, RecruiterUserId, CreatedBy)
    OUTPUT INSERTED.RequisitionId, INSERTED.ReqCode
    VALUES (N'SAP ABAP Developer', N'Hyderabad', 2, 2, 2);
 */
 
-SELECT ReqCode, Title, Location, Openings, Status, RecruiterUserId FROM dbo.Requisitions WHERE IsDeleted = 0 ORDER BY RequisitionId;
+SELECT ReqCode, Title, Location, Openings, Status, RecruiterUserId, StartDate, EndDate FROM dbo.Requisitions WHERE IsDeleted = 0 ORDER BY RequisitionId;
 GO
 
 SET NOEXEC OFF;  -- re-enable execution for this session

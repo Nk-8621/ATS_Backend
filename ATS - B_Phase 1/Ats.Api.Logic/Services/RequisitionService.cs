@@ -2,6 +2,7 @@ using Ats.Api.Logic.Abstractions;
 using Ats.Api.Logic.Common.Constants;
 using Ats.Api.Logic.CustomExceptions;
 using Ats.Api.Logic.DTO;
+using Ats.Api.Logic.Extensions;
 using Ats.Api.Logic.Helpers;
 using Ats.Api.Logic.Requests;
 using Ats.Api.Repository;
@@ -19,6 +20,7 @@ namespace Ats.Api.Logic.Services
     /// - Only the HR Manager can reassign a requisition.
     /// - Another recruiter's requisition answers 404, so IDs of other people's work are not revealed.
     /// - Every create, status change and reassign writes an AuditLog row in the same transaction.
+    /// - Start date = the day it is created; End date = the day it is Closed (cleared if reopened).
     /// </summary>
     public class RequisitionService : IRequisitionService
     {
@@ -68,8 +70,8 @@ namespace Ats.Api.Logic.Services
             var title = request.Title?.Trim() ?? string.Empty;
             var location = request.Location?.Trim() ?? string.Empty;
 
-            if (title.Length == 0) errors.Add("title", "Enter the job title.");
-            else if (title.Length > RequisitionLimits.TitleMax) errors.Add("title", $"Keep the job title under {RequisitionLimits.TitleMax} characters.");
+            if (title.Length == 0) errors.Add("title", "Enter the role name.");
+            else if (title.Length > RequisitionLimits.TitleMax) errors.Add("title", $"Keep the role name under {RequisitionLimits.TitleMax} characters.");
 
             if (location.Length == 0) errors.Add("location", "Enter the location.");
             else if (location.Length > RequisitionLimits.LocationMax) errors.Add("location", $"Keep the location under {RequisitionLimits.LocationMax} characters.");
@@ -115,10 +117,11 @@ namespace Ats.Api.Logic.Services
                 RecruiterUserId = recruiterUserId,
                 HireType = HireTypes.Internal,
                 IsDeleted = false,
-                CreatedBy = me.UserId
+                CreatedBy = me.UserId,
+                StartDate = AppClock.Today
             };
 
-            await using (var transaction = await _context.Database.BeginTransactionAsync(ct))
+            await using (var transaction = await _context.Database.BeginTransactionIfNoneAsync(ct))
             {
                 _context.Requisitions.Add(requisition);
                 await _context.SaveChangesAsync(ct); // RequisitionId, ReqCode and CreatedOn come back from the database
@@ -127,7 +130,7 @@ namespace Ats.Api.Logic.Services
                     $"{requisition.ReqCode} created: {title}, {location}, {requisition.Openings} opening(s)", me.UserId);
                 await _context.SaveChangesAsync(ct);
 
-                await transaction.CommitAsync(ct);
+                if (transaction is not null) await transaction.CommitAsync(ct);
             }
 
             _log.LogInformation("Requisition {ReqCode} created by user {UserId} for recruiter {RecruiterUserId}",
@@ -155,9 +158,20 @@ namespace Ats.Api.Logic.Services
 
             var oldStatus = requisition.Status;
             requisition.Status = match!;
+            if (match == RequisitionStatus.Closed)
+            {
+                var today = AppClock.Today;
+                requisition.EndDate = today < requisition.StartDate ? requisition.StartDate : today;
+            }
+            else
+            {
+                requisition.EndDate = null; // reopened or put on hold
+            }
             requisition.ModifiedBy = me.UserId;
             requisition.ModifiedOn = DateTime.UtcNow;
-            AddAudit(requisitionId, AuditActions.Update, $"Status set to {match}", me.UserId);
+            AddAudit(requisitionId, AuditActions.Update,
+                match == RequisitionStatus.Closed ? $"Status set to Closed (ended {requisition.EndDate:yyyy-MM-dd})" : $"Status set to {match}",
+                me.UserId);
             await _context.SaveChangesAsync(ct); // one SaveChanges = one transaction
 
             _log.LogInformation("Requisition {ReqCode} status {Old} -> {New} by user {UserId}",

@@ -28,14 +28,17 @@ namespace Ats.Api.Logic.Services
         private readonly IFileStorageService _fileStorage;
         private readonly ILogger<JobDescriptionService> _log;
         private readonly IMapper _mapper;
+        private readonly IRequisitionService _requisitionService;
 
         public JobDescriptionService(
             IApplicationDbContext context,
+            IRequisitionService requisitionService,
             IFileStorageService fileStorage,
             ILogger<JobDescriptionService> log,
             IMapper mapper)
         {
             _context = context;
+            _requisitionService = requisitionService;
             _fileStorage = fileStorage;
             _log = log;
             _mapper = mapper;
@@ -68,6 +71,37 @@ namespace Ats.Api.Logic.Services
             return _mapper.Map<JobDescriptionDto>(requisition);
         }
 
+        public async Task<JobDescriptionDto> CreateRequisitionWithJobDescriptionAsync(CreateJobDescriptionRequest? request, CancellationToken ct)
+        {
+            CurrentUserContextHelper.GetRequiredUser();
+            if (request is null)
+            {
+                throw new ValidationFailedException(new Dictionary<string, string[]>(), "The request body is missing or not valid JSON.");
+            }
+
+            ValidateJd(request); // check the JD part before anything is created
+
+            int requisitionId;
+            await using (var transaction = await _context.Database.BeginTransactionIfNoneAsync(ct))
+            {
+                // Same rules as creating a requisition (role name, location, openings, recruiter, REQ code, start date, audit).
+                var requisition = await _requisitionService.CreateRequisitionAsync(new CreateRequisitionRequest
+                {
+                    Title = request.Title,
+                    Location = request.Location,
+                    Openings = request.Openings,
+                    RecruiterUserId = request.RecruiterUserId
+                }, ct);
+                requisitionId = requisition.RequisitionId;
+
+                await SaveJobDescriptionAsync(requisitionId, request, ct);
+
+                if (transaction is not null) await transaction.CommitAsync(ct);
+            }
+
+            return await GetJobDescriptionAsync(requisitionId, ct);
+        }
+
         public async Task<JobDescriptionDto> SaveJobDescriptionAsync(int requisitionId, SaveJobDescriptionRequest? request, CancellationToken ct)
         {
             var me = CurrentUserContextHelper.GetRequiredUser();
@@ -76,45 +110,7 @@ namespace Ats.Api.Logic.Services
                 throw new ValidationFailedException(new Dictionary<string, string[]>(), "The request body is missing or not valid JSON.");
             }
 
-            // ---- Validate (same rules as the frontend) ----
-            var errors = new ValidationErrors();
-            var hireType = HireTypes.All.FirstOrDefault(h => string.Equals(h, request.HireType?.Trim(), StringComparison.OrdinalIgnoreCase));
-            if (hireType is null)
-            {
-                errors.Add("hireType", "Choose Internal or Client.");
-            }
-
-            var clientName = Clean(request.ClientName);
-            if (hireType == HireTypes.Client && clientName is null)
-            {
-                errors.Add("clientName", "Enter the client name for a client hire.");
-            }
-            if (hireType != HireTypes.Client)
-            {
-                clientName = null;
-            }
-
-            var experience = Clean(request.ExperienceRequired);
-            var qualification = Clean(request.Qualification);
-            var budget = Clean(request.BudgetRange);
-            var notice = Clean(request.NoticePeriod);
-            var keySkills = Clean(request.KeySkills);
-            var responsibilities = Clean(request.Responsibilities);
-
-            if (keySkills is null && responsibilities is null)
-            {
-                errors.Add("keySkills", "Add key skills or responsibilities.");
-                errors.Add("responsibilities", "Add key skills or responsibilities.");
-            }
-
-            CheckLength(errors, "clientName", clientName, JdLimits.ClientName);
-            CheckLength(errors, "experienceRequired", experience, JdLimits.ExperienceRequired);
-            CheckLength(errors, "qualification", qualification, JdLimits.Qualification);
-            CheckLength(errors, "budgetRange", budget, JdLimits.BudgetRange);
-            CheckLength(errors, "noticePeriod", notice, JdLimits.NoticePeriod);
-            CheckLength(errors, "keySkills", keySkills, JdLimits.KeySkills);
-            CheckLength(errors, "responsibilities", responsibilities, JdLimits.Responsibilities);
-            errors.ThrowIfAny();
+            var (hireType, clientName, experience, qualification, budget, notice, keySkills, responsibilities) = ValidateJd(request);
 
             // ---- Load (tracked, for update) ----
             var requisition = await _context.Requisitions
@@ -130,11 +126,11 @@ namespace Ats.Api.Logic.Services
             var now = DateTime.UtcNow;
             var isNew = jd is null;
 
-            await using (var transaction = await _context.Database.BeginTransactionAsync(ct))
+            await using (var transaction = await _context.Database.BeginTransactionIfNoneAsync(ct))
             {
                 if (requisition.HireType != hireType || requisition.ClientName != clientName)
                 {
-                    requisition.HireType = hireType!;
+                    requisition.HireType = hireType;
                     requisition.ClientName = clientName;
                     requisition.ModifiedBy = me.UserId;
                     requisition.ModifiedOn = now;
@@ -169,7 +165,7 @@ namespace Ats.Api.Logic.Services
                     me.UserId);
                 await _context.SaveChangesAsync(ct);
 
-                await transaction.CommitAsync(ct);
+                if (transaction is not null) await transaction.CommitAsync(ct);
             }
 
             _log.LogInformation("JD {Action} for requisition {ReqCode} by user {UserId}",
@@ -254,6 +250,55 @@ namespace Ats.Api.Logic.Services
                 storedFileName, valid.SizeBytes, requisition.ReqCode, me.UserId);
             return new JdFileDto { DocumentId = document.DocumentId, FileName = document.OriginalFileName };
         }
+
+        /// <summary>JD rules (same as the frontend). Throws a 400 with field errors; returns the cleaned values.</summary>
+        private static JdValues ValidateJd(SaveJobDescriptionRequest request)
+        {
+            var errors = new ValidationErrors();
+            var hireType = HireTypes.All.FirstOrDefault(h => string.Equals(h, request.HireType?.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (hireType is null)
+            {
+                errors.Add("hireType", "Choose Internal or Client.");
+            }
+
+            var clientName = Clean(request.ClientName);
+            if (hireType == HireTypes.Client && clientName is null)
+            {
+                errors.Add("clientName", "Enter the client name for a client hire.");
+            }
+            if (hireType != HireTypes.Client)
+            {
+                clientName = null;
+            }
+
+            var experience = Clean(request.ExperienceRequired);
+            var qualification = Clean(request.Qualification);
+            var budget = Clean(request.BudgetRange);
+            var notice = Clean(request.NoticePeriod);
+            var keySkills = Clean(request.KeySkills);
+            var responsibilities = Clean(request.Responsibilities);
+
+            if (keySkills is null && responsibilities is null)
+            {
+                errors.Add("keySkills", "Add key skills or responsibilities.");
+                errors.Add("responsibilities", "Add key skills or responsibilities.");
+            }
+
+            CheckLength(errors, "clientName", clientName, JdLimits.ClientName);
+            CheckLength(errors, "experienceRequired", experience, JdLimits.ExperienceRequired);
+            CheckLength(errors, "qualification", qualification, JdLimits.Qualification);
+            CheckLength(errors, "budgetRange", budget, JdLimits.BudgetRange);
+            CheckLength(errors, "noticePeriod", notice, JdLimits.NoticePeriod);
+            CheckLength(errors, "keySkills", keySkills, JdLimits.KeySkills);
+            CheckLength(errors, "responsibilities", responsibilities, JdLimits.Responsibilities);
+            errors.ThrowIfAny();
+
+            return new JdValues(hireType!, clientName, experience, qualification, budget, notice, keySkills, responsibilities);
+        }
+
+        private sealed record JdValues(
+            string HireType, string? ClientName, string? Experience, string? Qualification,
+            string? Budget, string? Notice, string? KeySkills, string? Responsibilities);
 
         private static string? Clean(string? value)
         {

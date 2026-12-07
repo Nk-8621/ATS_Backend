@@ -46,6 +46,12 @@ public partial class Requisition
 
     public DateTime? ModifiedOn { get; set; }
 
+    /// <summary>The day the requisition was created (India date).</summary>
+    public DateOnly StartDate { get; set; }
+
+    /// <summary>The day it was Closed; null while Open / On hold (CK_Requisitions_EndDate).</summary>
+    public DateOnly? EndDate { get; set; }
+
     [ForeignKey(nameof(RecruiterUserId))]
     public virtual User Recruiter { get; set; } = null!;
 
