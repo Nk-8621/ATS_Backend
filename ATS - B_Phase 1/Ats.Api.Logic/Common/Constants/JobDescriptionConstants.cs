@@ -38,5 +38,17 @@ namespace Ats.Api.Logic.Common.Constants
             [".doc"] = "application/msword",
             [".docx"] = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         };
+
+        /// <summary>Allowed resume types (same as JD).</summary>
+        public static readonly IReadOnlyDictionary<string, string> ResumeContentTypes = JdContentTypes;
+
+        /// <summary>Allowed PAN copy types: a scan or photo, or a PDF.</summary>
+        public static readonly IReadOnlyDictionary<string, string> PanContentTypes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            [".pdf"] = "application/pdf",
+            [".jpg"] = "image/jpeg",
+            [".jpeg"] = "image/jpeg",
+            [".png"] = "image/png",
+        };
     }
 }

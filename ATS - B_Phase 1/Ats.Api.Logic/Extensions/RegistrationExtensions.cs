@@ -13,6 +13,7 @@ namespace Ats.Api.Logic.Extensions
             services.AddScoped<IUserService, UserService>();
             services.AddScoped<IRequisitionService, RequisitionService>();
             services.AddScoped<IJobDescriptionService, JobDescriptionService>();
+            services.AddScoped<IProfileService, ProfileService>();
 
             services.Configure<FileStorageOptions>(configuration.GetSection(FileStorageOptions.SectionName));
             services.AddSingleton<IFileStorageService, LocalFileStorageService>();

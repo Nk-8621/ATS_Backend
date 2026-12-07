@@ -192,37 +192,18 @@ namespace Ats.Api.Logic.Services
                 .FirstOrDefaultAsync(j => j.RequisitionId == requisitionId, ct);
             if (jd is null)
             {
-                throw FileError("Save the job description before attaching a file.");
+                throw UploadedFileValidator.Error("file", "Save the job description before attaching a file.");
             }
 
-            // ---- Validate the file ----
-            if (file is null || file.Length == 0)
-            {
-                throw FileError("Choose a file to upload.");
-            }
-
-            var originalName = Path.GetFileName(file.FileName ?? string.Empty).Trim();
-            var extension = Path.GetExtension(originalName).ToLowerInvariant();
-            if (!FileRules.JdContentTypes.TryGetValue(extension, out var contentType))
-            {
-                throw FileError($"Only {string.Join(", ", FileRules.JdContentTypes.Keys)} files are allowed.");
-            }
-            if (file.Length > FileRules.MaxFileBytes)
-            {
-                throw FileError($"The file is {Math.Ceiling(file.Length / 1024d)} KB. The limit is {FileRules.MaxFileBytes / 1024} KB.");
-            }
-            if (!await HasExpectedSignatureAsync(file, extension, ct))
-            {
-                throw FileError("The file does not look like a real PDF or Word document.");
-            }
-            if (originalName.Length > JdLimits.FileName)
-            {
-                originalName = originalName[..(JdLimits.FileName - extension.Length)] + extension;
-            }
+            // ---- Validate the file (type, size, real file signature) ----
+            var valid = await UploadedFileValidator.ValidateAsync(file, FileRules.JdContentTypes, "file", ct);
+            var originalName = valid.OriginalFileName;
+            var extension = valid.Extension;
+            var contentType = valid.ContentType;
 
             // ---- Save the file, then the database rows; remove the file again if the database save fails ----
             var storedFileName = $"{Guid.NewGuid():N}{extension}";
-            await using (var stream = file.OpenReadStream())
+            await using (var stream = file!.OpenReadStream())
             {
                 await _fileStorage.SaveAsync(DocumentTypes.Jd, storedFileName, stream, ct);
             }
@@ -235,7 +216,7 @@ namespace Ats.Api.Logic.Services
                 OriginalFileName = originalName,
                 StoredFileName = storedFileName,
                 ContentType = contentType,
-                SizeBytes = (int)file.Length,
+                SizeBytes = valid.SizeBytes,
                 IsDeleted = false,
                 UploadedBy = me.UserId
             };
@@ -270,7 +251,7 @@ namespace Ats.Api.Logic.Services
             }
 
             _log.LogInformation("JD file {StoredFileName} ({Size} bytes) attached to {ReqCode} by user {UserId}",
-                storedFileName, file.Length, requisition.ReqCode, me.UserId);
+                storedFileName, valid.SizeBytes, requisition.ReqCode, me.UserId);
             return new JdFileDto { DocumentId = document.DocumentId, FileName = document.OriginalFileName };
         }
 
@@ -286,26 +267,6 @@ namespace Ats.Api.Logic.Services
             {
                 errors.Add(field, $"Keep this under {max} characters.");
             }
-        }
-
-        private static ValidationFailedException FileError(string message) =>
-            new(new Dictionary<string, string[]> { ["file"] = [message] }, message);
-
-        /// <summary>Checks the first bytes, so a renamed .exe is not accepted as a .pdf.</summary>
-        private static async Task<bool> HasExpectedSignatureAsync(IFormFile file, string extension, CancellationToken ct)
-        {
-            var header = new byte[8];
-            await using var stream = file.OpenReadStream();
-            var read = await stream.ReadAsync(header.AsMemory(0, header.Length), ct);
-
-            return extension switch
-            {
-                ".pdf" => read >= 4 && header[0] == 0x25 && header[1] == 0x50 && header[2] == 0x44 && header[3] == 0x46, // %PDF
-                ".docx" => read >= 4 && header[0] == 0x50 && header[1] == 0x4B && header[2] == 0x03 && header[3] == 0x04, // ZIP (PK..)
-                ".doc" => read >= 8 && header[0] == 0xD0 && header[1] == 0xCF && header[2] == 0x11 && header[3] == 0xE0
-                                    && header[4] == 0xA1 && header[5] == 0xB1 && header[6] == 0x1A && header[7] == 0xE1, // OLE2
-                _ => false
-            };
         }
 
         private void AddAudit(int jobDescriptionId, string action, string summary, int changedBy)

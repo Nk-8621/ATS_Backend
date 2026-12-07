@@ -94,3 +94,20 @@ Sample users: `hrmanager` (HR Manager), `anil`, `priya`, `kiran` (Recruiters).
 
 - Hire type and client name are stored on the requisition.
 - Files are saved on the API server under `FileStorage:RootPath` (default `Ats.Api/App_Data/Uploads/JD/`) with a generated name; the `Documents` table keeps the original name, type and size. The file's first bytes are checked, so a renamed file of another type is rejected. A replaced file is marked deleted, not removed.
+
+## Profiles API (Requisitions → Profiles)
+
+| Method | Path | Who | Notes |
+| --- | --- | --- | --- |
+| GET | `/api/requisitions/{id}/profiles` | Both (own) | Candidates on the requisition, newest first, with resume and PAN file names |
+| POST | `/api/requisitions/{id}/profiles` | Both (own) | Adds a candidate. Returns 201 + the profile. |
+| PUT | `/api/requisitions/{id}/profiles/{candidateId}` | Both (own) | Edits the candidate's details |
+| POST | `/api/requisitions/{id}/profiles/{candidateId}/resume` | Both (own) | multipart, field `file`: PDF, DOC or DOCX up to 500 KB. Replaces any earlier resume. |
+| POST | `/api/requisitions/{id}/profiles/{candidateId}/pan` | Both (own) | multipart, field `file`: PDF, JPG or PNG up to 500 KB. Replaces any earlier copy. |
+| GET | `/api/candidate-sources` | Both | Source dropdown (Manual upload, Naukri, LinkedIn, ...) |
+
+- Required: name, mobile (10 digits starting 6-9; spaces, dashes and +91 are removed), email, experience (0-60 yrs). CTC is required when experience is more than 0.
+- **Mobile and email are unique across all candidates**: a duplicate is blocked with a field error.
+- A new profile starts as *Not called* / *Pending* screening, ready for the Screening & Calling screen.
+- Resume parsing (auto-fill from the resume) is not included yet; the recruiter types the details.
+- All uploads go through `Helpers/UploadedFileValidator` (type, 500 KB limit, real file signature).

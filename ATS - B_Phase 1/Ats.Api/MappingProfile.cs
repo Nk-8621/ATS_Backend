@@ -35,6 +35,23 @@ namespace Ats.Api
             CreateMap<Document, JdFileDto>()
                 .ForMember(d => d.FileName, o => o.MapFrom(s => s.OriginalFileName));
 
+            // Profiles (resume and PAN are added by ProfileService from the Documents table)
+            CreateMap<CandidateApplication, ProfileDto>()
+                .ForMember(d => d.FullName, o => o.MapFrom(s => s.Candidate.FullName))
+                .ForMember(d => d.Mobile, o => o.MapFrom(s => s.Candidate.Mobile))
+                .ForMember(d => d.Email, o => o.MapFrom(s => s.Candidate.Email))
+                .ForMember(d => d.ExperienceYrs, o => o.MapFrom(s => s.Candidate.ExperienceYrs))
+                .ForMember(d => d.Location, o => o.MapFrom(s => s.Candidate.Location))
+                .ForMember(d => d.Qualification, o => o.MapFrom(s => s.Candidate.Qualification))
+                .ForMember(d => d.CtcLpa, o => o.MapFrom(s => s.Candidate.CtcLpa))
+                .ForMember(d => d.SourceId, o => o.MapFrom(s => (int)s.Candidate.SourceId))
+                .ForMember(d => d.SourceName, o => o.MapFrom(s => s.Candidate.Source != null ? s.Candidate.Source.Name : string.Empty))
+                .ForMember(d => d.Resume, o => o.Ignore())
+                .ForMember(d => d.Pan, o => o.Ignore())
+                .ForMember(d => d.CreatedOn, o => o.MapFrom(s => DateTime.SpecifyKind(s.CreatedOn, DateTimeKind.Utc)));
+
+            CreateMap<CandidateSource, CandidateSourceDto>();
+
             // Users
             CreateMap<User, UserSummaryDto>()
                 .ForMember(d => d.Role, o => o.MapFrom(s => RoleCodes.ToDisplayName(s.Role.RoleCode)));

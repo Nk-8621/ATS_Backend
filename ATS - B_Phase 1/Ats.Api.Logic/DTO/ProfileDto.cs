@@ -1,0 +1,22 @@
+namespace Ats.Api.Logic.DTO
+{
+    /// <summary>One candidate profile on a requisition (Requisitions → Profiles).</summary>
+    public class ProfileDto
+    {
+        public int ApplicationId { get; set; }
+        public int CandidateId { get; set; }
+        public int RequisitionId { get; set; }
+        public string FullName { get; set; } = string.Empty;
+        public string Mobile { get; set; } = string.Empty;
+        public string Email { get; set; } = string.Empty;
+        public decimal ExperienceYrs { get; set; }
+        public string? Location { get; set; }
+        public string? Qualification { get; set; }
+        public decimal? CtcLpa { get; set; }
+        public int SourceId { get; set; }
+        public string SourceName { get; set; } = string.Empty;
+        public DocumentDto? Resume { get; set; }
+        public DocumentDto? Pan { get; set; }
+        public DateTime CreatedOn { get; set; }
+    }
+}

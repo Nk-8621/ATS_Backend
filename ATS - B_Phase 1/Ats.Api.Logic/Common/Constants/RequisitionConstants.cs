@@ -30,6 +30,7 @@ namespace Ats.Api.Logic.Common.Constants
     {
         public const string EntityRequisition = "Requisition";
         public const string EntityJobDescription = "JobDescription";
+        public const string EntityCandidate = "Candidate";
         public const string Create = "Create";
         public const string Update = "Update";
     }

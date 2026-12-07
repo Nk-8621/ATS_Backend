@@ -15,6 +15,9 @@ namespace Ats.Api.Repository
         public DbSet<AuditLog> AuditLogs { get; set; }
         public DbSet<JobDescription> JobDescriptions { get; set; }
         public DbSet<Document> Documents { get; set; }
+        public DbSet<CandidateSource> CandidateSources { get; set; }
+        public DbSet<Candidate> Candidates { get; set; }
+        public DbSet<CandidateApplication> CandidateApplications { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -57,6 +60,23 @@ namespace Ats.Api.Repository
             {
                 entity.HasIndex(e => e.StoredFileName).IsUnique();
                 entity.Property(e => e.UploadedOn).HasDefaultValueSql("(SYSUTCDATETIME())");
+            });
+
+            modelBuilder.Entity<Candidate>(entity =>
+            {
+                entity.HasIndex(e => e.Mobile).IsUnique();
+                entity.HasIndex(e => e.Email).IsUnique();
+                entity.Property(e => e.Mobile).IsFixedLength();
+                entity.Property(e => e.CreatedOn).HasDefaultValueSql("(SYSUTCDATETIME())");
+                entity.HasOne(e => e.Source).WithMany().HasForeignKey(e => e.SourceId).OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<CandidateApplication>(entity =>
+            {
+                entity.HasIndex(e => new { e.CandidateId, e.RequisitionId }).IsUnique();
+                entity.Property(e => e.CreatedOn).HasDefaultValueSql("(SYSUTCDATETIME())");
+                entity.HasOne(e => e.Candidate).WithMany().HasForeignKey(e => e.CandidateId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne(e => e.Requisition).WithMany().HasForeignKey(e => e.RequisitionId).OnDelete(DeleteBehavior.Restrict);
             });
 
             modelBuilder.Entity<AuditLog>(entity =>

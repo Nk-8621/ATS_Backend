@@ -1,0 +1,371 @@
+using System.Text.RegularExpressions;
+using Ats.Api.Logic.Abstractions;
+using Ats.Api.Logic.Common.Constants;
+using Ats.Api.Logic.CustomExceptions;
+using Ats.Api.Logic.DTO;
+using Ats.Api.Logic.Extensions;
+using Ats.Api.Logic.Helpers;
+using Ats.Api.Logic.Requests;
+using Ats.Api.Logic.Responses;
+using Ats.Api.Repository;
+using Ats.Api.Repository.Models;
+using AutoMapper;
+using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+
+namespace Ats.Api.Logic.Services
+{
+    /// <summary>
+    /// Business rules for candidate profiles (Requisitions → Profiles):
+    /// - Profiles belong to a requisition. Recruiters see and change only their own requisitions' profiles; the HR Manager all.
+    /// - Name, mobile, email and experience are required; CTC is required when experience is more than 0.
+    /// - Mobile and email are unique across all candidates: a duplicate is blocked with a message.
+    /// - Resume (PDF/DOC/DOCX) and PAN copy (PDF/JPG/PNG), up to 500 KB each, are attached after the profile is saved.
+    ///   A new file replaces the old one (the old one is marked deleted).
+    /// - A new profile starts as Not called / Pending screening.
+    /// - Every add/edit/file change writes an AuditLog row.
+    /// </summary>
+    public partial class ProfileService : IProfileService
+    {
+        private readonly IApplicationDbContext _context;
+        private readonly IFileStorageService _fileStorage;
+        private readonly ILogger<ProfileService> _log;
+        private readonly IMapper _mapper;
+
+        public ProfileService(
+            IApplicationDbContext context,
+            IFileStorageService fileStorage,
+            ILogger<ProfileService> log,
+            IMapper mapper)
+        {
+            _context = context;
+            _fileStorage = fileStorage;
+            _log = log;
+            _mapper = mapper;
+        }
+
+        public async Task<List<ProfileDto>> GetProfilesAsync(int requisitionId, CancellationToken ct)
+        {
+            var me = CurrentUserContextHelper.GetRequiredUser();
+            await GetVisibleRequisitionAsync(me, requisitionId, ct);
+
+            var applications = await _context.CandidateApplications
+                .Include(a => a.Candidate)
+                    .ThenInclude(c => c.Source)
+                .Where(a => a.RequisitionId == requisitionId && a.IsActive)
+                .OrderByDescending(a => a.ApplicationId)
+                .ToListAsync(ct);
+
+            var profiles = _mapper.Map<List<ProfileDto>>(applications);
+            await AddFilesAsync(profiles, ct);
+            return profiles;
+        }
+
+        public async Task<List<CandidateSourceDto>> GetSourcesAsync(CancellationToken ct)
+        {
+            CurrentUserContextHelper.GetRequiredUser();
+            var sources = await _context.CandidateSources.OrderBy(s => s.SortOrder).ToListAsync(ct);
+            return _mapper.Map<List<CandidateSourceDto>>(sources);
+        }
+
+        public async Task<ProfileDto> AddProfileAsync(int requisitionId, SaveProfileRequest? request, CancellationToken ct)
+        {
+            var me = CurrentUserContextHelper.GetRequiredUser();
+            var requisition = await GetVisibleRequisitionAsync(me, requisitionId, ct);
+            var values = await ValidateAsync(request, existingCandidateId: null, ct);
+
+            var candidate = new Candidate { CreatedBy = me.UserId };
+            values.ApplyTo(candidate);
+
+            var application = new CandidateApplication
+            {
+                RequisitionId = requisitionId,
+                CallStatusId = ApplicationDefaults.CallStatusNotCalled,
+                ScreeningStatusId = ApplicationDefaults.ScreeningPending,
+                StageId = null,
+                IsActive = true,
+                CreatedBy = me.UserId,
+                Candidate = candidate
+            };
+
+            await using (var transaction = await _context.Database.BeginTransactionAsync(ct))
+            {
+                _context.Candidates.Add(candidate);
+                _context.CandidateApplications.Add(application);
+                await SaveChangesCheckingDuplicatesAsync(ct); // CandidateId and ApplicationId come back here
+
+                AddAudit(candidate.CandidateId, AuditActions.Create,
+                    $"Profile added to {requisition.ReqCode}: {candidate.FullName}", me.UserId);
+                await _context.SaveChangesAsync(ct);
+
+                await transaction.CommitAsync(ct);
+            }
+
+            _log.LogInformation("Candidate {CandidateId} added to {ReqCode} by user {UserId}",
+                candidate.CandidateId, requisition.ReqCode, me.UserId);
+            return await GetProfileAsync(requisitionId, candidate.CandidateId, ct);
+        }
+
+        public async Task<ProfileDto> UpdateProfileAsync(int requisitionId, int candidateId, SaveProfileRequest? request, CancellationToken ct)
+        {
+            var me = CurrentUserContextHelper.GetRequiredUser();
+            var requisition = await GetVisibleRequisitionAsync(me, requisitionId, ct);
+            await EnsureProfileOnRequisitionAsync(requisitionId, candidateId, ct);
+            var values = await ValidateAsync(request, candidateId, ct);
+
+            var candidate = await _context.Candidates.AsTracking().FirstAsync(c => c.CandidateId == candidateId, ct);
+            values.ApplyTo(candidate);
+            candidate.ModifiedBy = me.UserId;
+            candidate.ModifiedOn = DateTime.UtcNow;
+
+            AddAudit(candidateId, AuditActions.Update, $"Profile updated on {requisition.ReqCode}: {candidate.FullName}", me.UserId);
+            await SaveChangesCheckingDuplicatesAsync(ct); // one SaveChanges = one transaction
+
+            _log.LogInformation("Candidate {CandidateId} updated on {ReqCode} by user {UserId}", candidateId, requisition.ReqCode, me.UserId);
+            return await GetProfileAsync(requisitionId, candidateId, ct);
+        }
+
+        public Task<DocumentDto> UploadResumeAsync(int requisitionId, int candidateId, IFormFile? file, CancellationToken ct) =>
+            UploadCandidateFileAsync(requisitionId, candidateId, file, DocumentTypes.Resume, FileRules.ResumeContentTypes, "resume", ct);
+
+        public Task<DocumentDto> UploadPanAsync(int requisitionId, int candidateId, IFormFile? file, CancellationToken ct) =>
+            UploadCandidateFileAsync(requisitionId, candidateId, file, DocumentTypes.Pan, FileRules.PanContentTypes, "pan", ct);
+
+        // ------------------------------------------------------------------ helpers
+
+        private async Task<DocumentDto> UploadCandidateFileAsync(
+            int requisitionId, int candidateId, IFormFile? file, string docType,
+            IReadOnlyDictionary<string, string> allowedTypes, string field, CancellationToken ct)
+        {
+            var me = CurrentUserContextHelper.GetRequiredUser();
+            var requisition = await GetVisibleRequisitionAsync(me, requisitionId, ct);
+            await EnsureProfileOnRequisitionAsync(requisitionId, candidateId, ct);
+            var valid = await UploadedFileValidator.ValidateAsync(file, allowedTypes, field, ct);
+
+            // Save the file first; remove it again if the database save fails.
+            var storedFileName = $"{Guid.NewGuid():N}{valid.Extension}";
+            await using (var stream = file!.OpenReadStream())
+            {
+                await _fileStorage.SaveAsync(docType, storedFileName, stream, ct);
+            }
+
+            var document = new Document
+            {
+                OwnerType = DocumentOwnerTypes.Candidate,
+                OwnerId = candidateId,
+                DocType = docType,
+                OriginalFileName = valid.OriginalFileName,
+                StoredFileName = storedFileName,
+                ContentType = valid.ContentType,
+                SizeBytes = valid.SizeBytes,
+                IsDeleted = false,
+                UploadedBy = me.UserId
+            };
+
+            try
+            {
+                var previous = await _context.Documents
+                    .AsTracking()
+                    .Where(d => d.OwnerType == DocumentOwnerTypes.Candidate && d.OwnerId == candidateId
+                             && d.DocType == docType && !d.IsDeleted)
+                    .ToListAsync(ct);
+                previous.ForEach(d => d.IsDeleted = true); // keep old rows and files for history
+
+                _context.Documents.Add(document);
+                AddAudit(candidateId, AuditActions.Update,
+                    $"{(docType == DocumentTypes.Pan ? "PAN copy" : "Resume")} {(previous.Count == 0 ? "attached" : "replaced")} on {requisition.ReqCode}: {valid.OriginalFileName}",
+                    me.UserId);
+                await _context.SaveChangesAsync(ct); // one SaveChanges = one transaction
+            }
+            catch
+            {
+                _fileStorage.Delete(docType, storedFileName);
+                throw;
+            }
+
+            _log.LogInformation("{DocType} {StoredFileName} ({Size} bytes) attached to candidate {CandidateId} by user {UserId}",
+                docType, storedFileName, valid.SizeBytes, candidateId, me.UserId);
+            return new DocumentDto { DocumentId = document.DocumentId, FileName = document.OriginalFileName };
+        }
+
+        private async Task<Requisition> GetVisibleRequisitionAsync(UserDetail me, int requisitionId, CancellationToken ct) =>
+            await _context.Requisitions
+                .VisibleTo(me)
+                .FirstOrDefaultAsync(r => r.RequisitionId == requisitionId, ct)
+            ?? throw new DataNotFoundException("The requisition was not found.");
+
+        private async Task EnsureProfileOnRequisitionAsync(int requisitionId, int candidateId, CancellationToken ct)
+        {
+            var exists = await _context.CandidateApplications
+                .AnyAsync(a => a.RequisitionId == requisitionId && a.CandidateId == candidateId && a.IsActive, ct);
+            if (!exists)
+            {
+                throw new DataNotFoundException("The profile was not found on this requisition.");
+            }
+        }
+
+        private async Task<ProfileDto> GetProfileAsync(int requisitionId, int candidateId, CancellationToken ct)
+        {
+            var application = await _context.CandidateApplications
+                .Include(a => a.Candidate)
+                    .ThenInclude(c => c.Source)
+                .FirstAsync(a => a.RequisitionId == requisitionId && a.CandidateId == candidateId, ct);
+
+            var profile = _mapper.Map<ProfileDto>(application);
+            await AddFilesAsync([profile], ct);
+            return profile;
+        }
+
+        /// <summary>Adds the current resume and PAN file names to each profile.</summary>
+        private async Task AddFilesAsync(List<ProfileDto> profiles, CancellationToken ct)
+        {
+            if (profiles.Count == 0) return;
+            var candidateIds = profiles.Select(p => p.CandidateId).Distinct().ToList();
+
+            var documents = await _context.Documents
+                .Where(d => d.OwnerType == DocumentOwnerTypes.Candidate && candidateIds.Contains(d.OwnerId) && !d.IsDeleted)
+                .OrderByDescending(d => d.DocumentId)
+                .ToListAsync(ct);
+
+            foreach (var profile in profiles)
+            {
+                var mine = documents.Where(d => d.OwnerId == profile.CandidateId).ToList();
+                profile.Resume = ToDto(mine.FirstOrDefault(d => d.DocType == DocumentTypes.Resume));
+                profile.Pan = ToDto(mine.FirstOrDefault(d => d.DocType == DocumentTypes.Pan));
+            }
+
+            static DocumentDto? ToDto(Document? d) =>
+                d is null ? null : new DocumentDto { DocumentId = d.DocumentId, FileName = d.OriginalFileName };
+        }
+
+        /// <summary>Checks every field (same rules as the frontend) and the duplicate mobile/email rule.</summary>
+        private async Task<ProfileValues> ValidateAsync(SaveProfileRequest? request, int? existingCandidateId, CancellationToken ct)
+        {
+            if (request is null)
+            {
+                throw new ValidationFailedException(new Dictionary<string, string[]>(), "The request body is missing or not valid JSON.");
+            }
+
+            var errors = new ValidationErrors();
+
+            var fullName = Clean(request.FullName);
+            if (fullName is null) errors.Add("fullName", "Enter the candidate's name.");
+            else if (fullName.Length > ProfileLimits.FullName) errors.Add("fullName", $"Keep the name under {ProfileLimits.FullName} characters.");
+
+            var mobile = NormalizeMobile(request.Mobile);
+            if (Clean(request.Mobile) is null) errors.Add("mobile", "Enter the mobile number.");
+            else if (mobile is null) errors.Add("mobile", "Enter a valid 10-digit mobile number starting with 6, 7, 8 or 9.");
+
+            var email = Clean(request.Email)?.ToLowerInvariant();
+            if (email is null) errors.Add("email", "Enter the email address.");
+            else if (email.Length > ProfileLimits.Email || !EmailPattern().IsMatch(email)) errors.Add("email", "Enter a valid email address.");
+
+            decimal? experience = request.ExperienceYrs is null ? null : Math.Round(request.ExperienceYrs.Value, 1, MidpointRounding.AwayFromZero);
+            if (experience is null) errors.Add("experienceYrs", "Enter the experience in years (0 for a fresher).");
+            else if (experience < 0 || experience > ProfileLimits.ExperienceMax) errors.Add("experienceYrs", $"Experience must be between 0 and {ProfileLimits.ExperienceMax} years.");
+
+            decimal? ctc = request.CtcLpa is null ? null : Math.Round(request.CtcLpa.Value, 2, MidpointRounding.AwayFromZero);
+            if (ctc is null && experience > 0) errors.Add("ctcLpa", "Enter the current CTC (required when experience is more than 0).");
+            else if (ctc is not null && (ctc <= 0 || ctc > ProfileLimits.CtcMax)) errors.Add("ctcLpa", $"CTC must be more than 0 and up to {ProfileLimits.CtcMax} LPA.");
+
+            var location = Clean(request.Location);
+            if (location?.Length > ProfileLimits.Location) errors.Add("location", $"Keep the location under {ProfileLimits.Location} characters.");
+
+            var qualification = Clean(request.Qualification);
+            if (qualification?.Length > ProfileLimits.Qualification) errors.Add("qualification", $"Keep the qualification under {ProfileLimits.Qualification} characters.");
+
+            var sourceId = request.SourceId ?? ApplicationDefaults.SourceManualUpload;
+            if (sourceId is < 1 or > byte.MaxValue || !await _context.CandidateSources.AnyAsync(s => s.SourceId == (byte)sourceId, ct))
+            {
+                errors.Add("sourceId", "Choose where the profile came from.");
+            }
+
+            errors.ThrowIfAny();
+
+            // Duplicate check: mobile and email are unique across all candidates.
+            var duplicates = await _context.Candidates
+                .Where(c => (c.Mobile == mobile || c.Email == email) && c.CandidateId != (existingCandidateId ?? 0))
+                .Select(c => new { c.Mobile, c.Email })
+                .ToListAsync(ct);
+            if (duplicates.Count > 0)
+            {
+                const string message = "A profile with this mobile or email already exists.";
+                var fieldErrors = new Dictionary<string, string[]>();
+                if (duplicates.Any(d => d.Mobile == mobile)) fieldErrors["mobile"] = ["A profile with this mobile number already exists."];
+                if (duplicates.Any(d => string.Equals(d.Email, email, StringComparison.OrdinalIgnoreCase))) fieldErrors["email"] = ["A profile with this email already exists."];
+                if (fieldErrors.Count == 0) fieldErrors["mobile"] = [message];
+                throw new ValidationFailedException(fieldErrors, message);
+            }
+
+            return new ProfileValues(fullName!, mobile!, email!, experience!.Value, location, qualification, ctc, (byte)sourceId);
+        }
+
+        /// <summary>Saves, turning a unique-key clash (two people saving the same mobile at once) into the duplicate message.</summary>
+        private async Task SaveChangesCheckingDuplicatesAsync(CancellationToken ct)
+        {
+            try
+            {
+                await _context.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException ex) when (ex.InnerException?.Message.Contains("UQ_Candidates_", StringComparison.OrdinalIgnoreCase) == true
+                                            || ex.InnerException?.Message.Contains("UQ_Applications_", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                throw new ValidationFailedException(
+                    new Dictionary<string, string[]> { ["mobile"] = ["A profile with this mobile or email already exists."] },
+                    "A profile with this mobile or email already exists.");
+            }
+        }
+
+        private void AddAudit(int candidateId, string action, string summary, int changedBy)
+        {
+            _context.AuditLogs.Add(new AuditLog
+            {
+                EntityName = AuditActions.EntityCandidate,
+                EntityId = candidateId,
+                Action = action,
+                Summary = summary.Length > 1000 ? summary[..1000] : summary,
+                ChangedBy = changedBy
+            });
+        }
+
+        private static string? Clean(string? value)
+        {
+            var trimmed = value?.Trim();
+            return string.IsNullOrEmpty(trimmed) ? null : trimmed;
+        }
+
+        /// <summary>"+91 98480 12345", "098480-12345" and "9848012345" all become "9848012345". Returns null if not valid.</summary>
+        internal static string? NormalizeMobile(string? value)
+        {
+            if (value is null) return null;
+            var digits = new string(value.Where(char.IsDigit).ToArray());
+            if (digits.Length == 12 && digits.StartsWith("91")) digits = digits[2..];
+            else if (digits.Length == 11 && digits.StartsWith('0')) digits = digits[1..];
+            return MobilePattern().IsMatch(digits) ? digits : null;
+        }
+
+        [GeneratedRegex(@"^[6-9][0-9]{9}$")]
+        private static partial Regex MobilePattern();
+
+        [GeneratedRegex(@"^[^@\s]+@[^@\s]+\.[^@\s]+$")]
+        private static partial Regex EmailPattern();
+
+        private sealed record ProfileValues(
+            string FullName, string Mobile, string Email, decimal ExperienceYrs,
+            string? Location, string? Qualification, decimal? CtcLpa, byte SourceId)
+        {
+            public void ApplyTo(Candidate c)
+            {
+                c.FullName = FullName;
+                c.Mobile = Mobile;
+                c.Email = Email;
+                c.ExperienceYrs = ExperienceYrs;
+                c.Location = Location;
+                c.Qualification = Qualification;
+                c.CtcLpa = CtcLpa;
+                c.SourceId = SourceId;
+            }
+        }
+    }
+}
