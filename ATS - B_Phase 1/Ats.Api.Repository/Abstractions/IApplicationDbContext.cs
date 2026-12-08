@@ -17,5 +17,16 @@ namespace Ats.Api.Repository
         DbSet<User> Users { get; set; }
         DbSet<Requisition> Requisitions { get; set; }
         DbSet<AuditLog> AuditLogs { get; set; }
+
+        DbSet<Candidate> Candidates { get; set; }
+
+        DbSet<CandidateApplication> CandidateApplications { get; set; }
+        DbSet<CandidateSource> CandidateSources { get; set; }
+        DbSet<CallStatuses>CallStatuses { get; set; }
+        DbSet<PipelineStage> PipelineStages { get; set; }
+        DbSet<ApplicationRemark> ApplicationRemarks { get; set; }
+        DbSet<ScreeningStatus> ScreeningStatuses { get; set; }
+        DbSet<StatusHistory> StatusHistories { get; set; }
+
     }
 }

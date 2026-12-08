@@ -117,7 +117,7 @@ try
         }
         app.UseMiddleware<DevHeaderAuthMiddleware>();
     }
-
+    app.UseAuthorization();
     app.MapControllers();
 
     await app.RunAsync();

@@ -14,6 +14,20 @@ namespace Ats.Api.Repository
         public DbSet<Requisition> Requisitions { get; set; }
         public DbSet<AuditLog> AuditLogs { get; set; }
 
+        public DbSet<Candidate> Candidates { get; set; }
+        public DbSet<CandidateApplication> CandidateApplications { get; set; }
+
+        public DbSet<CandidateSource> CandidateSources { get; set; }
+
+
+        public DbSet<CallStatuses> CallStatuses { get; set; }
+       
+        public DbSet<PipelineStage> PipelineStages { get; set; }
+        public DbSet<ApplicationRemark> ApplicationRemarks { get; set; }
+        public DbSet<ScreeningStatus> ScreeningStatuses { get; set; }
+        public DbSet<StatusHistory> StatusHistories { get; set; }
+
+
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             modelBuilder.HasDefaultSchema("dbo");
@@ -40,6 +54,85 @@ namespace Ats.Api.Repository
             modelBuilder.Entity<AuditLog>(entity =>
             {
                 entity.Property(e => e.ChangedOn).HasDefaultValueSql("(SYSUTCDATETIME())");
+            });
+            modelBuilder.Entity<Candidate>(entity =>
+            {
+                entity.HasOne(e => e.CandidateSource)
+                .WithMany(e => e.Candidates)
+                .HasForeignKey(e => e.SourceId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasOne(e => e.CreatedByUser)
+                .WithMany()
+                .HasForeignKey(e => e.CreatedBy)
+                .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasOne(e => e.ModifiedByUser)
+                .WithMany()
+                .HasForeignKey(e => e.ModifiedBy)
+                .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<CandidateApplication>(entity =>
+            {
+                entity.HasOne(e => e.Candidate)
+                .WithMany()
+                .HasForeignKey(e => e.CandidateId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasOne(e => e.Requisition)
+                .WithMany()
+                .HasForeignKey(e => e.RequisitionId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasOne(e => e.CallStatus)
+                .WithMany(e => e.CandidateApplications)
+                .HasForeignKey(e => e.CallStatusId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasOne(e => e.ScreeningStatus)
+                .WithMany(e => e.CandidateApplications)
+                .HasForeignKey(e => e.ScreeningStatusId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasOne(e => e.PipelineStage)
+                .WithMany(e => e.CandidateApplications)
+                .HasForeignKey(e => e.StageId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasOne(e => e.CreatedByUser)
+                .WithMany()
+                .HasForeignKey(e => e.CreatedBy)
+                .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasOne(e => e.ModifiedByUser)
+                .WithMany()
+                .HasForeignKey(e => e.ModifiedBy)
+                .OnDelete(DeleteBehavior.Restrict);
+            });
+            modelBuilder.Entity<ApplicationRemark>(entity =>
+            {
+                entity.HasOne(e => e.CandidateApplication)
+                .WithMany()
+                .HasForeignKey(e => e.ApplicationId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasOne(e => e.CreatedByUser)
+                .WithMany()
+                .HasForeignKey(e => e.CreatedBy)
+                .OnDelete(DeleteBehavior.Restrict);
+            });
+            modelBuilder.Entity<StatusHistory>(entity =>
+            {
+                entity.HasOne(e => e.CandidateApplication)
+                .WithMany()
+                .HasForeignKey(e => e.ApplicationId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasOne(e => e.ChangedByUser)
+                .WithMany()
+                .HasForeignKey(e => e.ChangedBy)
+                .OnDelete(DeleteBehavior.Restrict);
             });
 
             base.OnModelCreating(modelBuilder);

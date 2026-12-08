@@ -11,6 +11,7 @@ namespace Ats.Api.Logic.Extensions
         {
             services.AddScoped<IUserService, UserService>();
             services.AddScoped<IRequisitionService, RequisitionService>();
+            services.AddScoped<IScrenningCalling, ScreeningCallingService>();
 
             return services;
         }
