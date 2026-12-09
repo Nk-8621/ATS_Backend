@@ -27,13 +27,11 @@ namespace Ats.Api.Logic.Services
         public async Task<List<ScreeningResponseDto>> GetScrenningDetailsAsync(int? requisitionId, int? recruiterUserId, CancellationToken ct)
         {
             var me = CurrentUserContextHelper.GetRequiredUser();
-
             if (!me.IsRecruiter && !me.IsHrManager)
             {
                 throw new ForbiddenException(
                     "You are not authorized to view screening details.");
             }
-
             var query = _context.CandidateApplications
                 .AsNoTracking()
                 .Where(a =>a.IsActive && !a.Requisition.IsDeleted);
@@ -214,9 +212,17 @@ namespace Ats.Api.Logic.Services
 
                 application.StageId = newStageId;
             }
-
-            if (!string.IsNullOrWhiteSpace(request.Remark))
+            if (string.IsNullOrWhiteSpace(request.Remark))
             {
+               
+                var existingRemarks = _context.ApplicationRemarks
+                    .Where(r => r.ApplicationId == application.ApplicationId);
+
+                _context.ApplicationRemarks.RemoveRange(existingRemarks);
+            }
+            else
+            {
+                
                 _context.ApplicationRemarks.Add(new ApplicationRemark
                 {
                     ApplicationId = application.ApplicationId,
@@ -228,7 +234,6 @@ namespace Ats.Api.Logic.Services
 
             application.ModifiedBy = me.UserId;
             application.ModifiedOn = now;
-
             await _context.SaveChangesAsync(ct);
 
             await transaction.CommitAsync(ct);
