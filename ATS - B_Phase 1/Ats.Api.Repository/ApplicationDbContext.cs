@@ -18,6 +18,9 @@ namespace Ats.Api.Repository
         public DbSet<CandidateSource> CandidateSources { get; set; }
         public DbSet<Candidate> Candidates { get; set; }
         public DbSet<CandidateApplication> CandidateApplications { get; set; }
+        public DbSet<PipelineStage> PipelineStages { get; set; }
+        public DbSet<Interview> Interviews { get; set; }
+        public DbSet<StatusHistory> StatusHistories { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -77,6 +80,22 @@ namespace Ats.Api.Repository
                 entity.Property(e => e.CreatedOn).HasDefaultValueSql("(SYSUTCDATETIME())");
                 entity.HasOne(e => e.Candidate).WithMany().HasForeignKey(e => e.CandidateId).OnDelete(DeleteBehavior.Restrict);
                 entity.HasOne(e => e.Requisition).WithMany().HasForeignKey(e => e.RequisitionId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne(e => e.PipelineStage).WithMany(s => s.CandidateApplications).HasForeignKey(e => e.StageId).OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<Interview>(entity =>
+            {
+                entity.HasIndex(e => new { e.ApplicationId, e.StageId }).IsUnique();
+                entity.Property(e => e.CreatedOn).HasDefaultValueSql("(SYSUTCDATETIME())");
+                entity.HasOne(e => e.Application).WithMany(a => a.Interviews).HasForeignKey(e => e.ApplicationId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne(e => e.Stage).WithMany().HasForeignKey(e => e.StageId).OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<StatusHistory>(entity =>
+            {
+                entity.Property(e => e.ChangedOn).HasDefaultValueSql("(SYSUTCDATETIME())");
+                entity.HasOne(e => e.CandidateApplication).WithMany().HasForeignKey(e => e.ApplicationId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne(e => e.ChangedByUser).WithMany().HasForeignKey(e => e.ChangedBy).OnDelete(DeleteBehavior.Restrict);
             });
 
             modelBuilder.Entity<AuditLog>(entity =>

@@ -22,5 +22,8 @@ namespace Ats.Api.Repository
         DbSet<CandidateSource> CandidateSources { get; set; }
         DbSet<Candidate> Candidates { get; set; }
         DbSet<CandidateApplication> CandidateApplications { get; set; }
+        DbSet<PipelineStage> PipelineStages { get; set; }
+        DbSet<Interview> Interviews { get; set; }
+        DbSet<StatusHistory> StatusHistories { get; set; }
     }
 }

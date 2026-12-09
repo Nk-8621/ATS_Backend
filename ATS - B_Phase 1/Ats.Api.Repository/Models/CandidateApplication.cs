@@ -42,4 +42,10 @@ public partial class CandidateApplication
 
     [ForeignKey(nameof(RequisitionId))]
     public virtual Requisition Requisition { get; set; } = null!;
+
+    [ForeignKey(nameof(StageId))]
+    public virtual PipelineStage? PipelineStage { get; set; }
+
+    /// <summary>Interview rounds (Round 1 / Round 2 / HR Round) of this application.</summary>
+    public virtual ICollection<Interview> Interviews { get; set; } = new List<Interview>();
 }

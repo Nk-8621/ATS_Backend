@@ -52,6 +52,24 @@ namespace Ats.Api
 
             CreateMap<CandidateSource, CandidateSourceDto>();
 
+            // Interview Pipeline
+            CreateMap<CandidateApplication, PipelineItemDto>()
+                .ForMember(d => d.CandidateName, o => o.MapFrom(s => s.Candidate.FullName))
+                .ForMember(d => d.Mobile, o => o.MapFrom(s => s.Candidate.Mobile))
+                .ForMember(d => d.Email, o => o.MapFrom(s => s.Candidate.Email))
+                .ForMember(d => d.ReqCode, o => o.MapFrom(s => s.Requisition.ReqCode))
+                .ForMember(d => d.Title, o => o.MapFrom(s => s.Requisition.Title))
+                .ForMember(d => d.RecruiterUserId, o => o.MapFrom(s => s.Requisition.RecruiterUserId))
+                .ForMember(d => d.RecruiterName, o => o.MapFrom(s => s.Requisition.Recruiter != null ? s.Requisition.Recruiter.FullName : string.Empty))
+                .ForMember(d => d.StageId, o => o.MapFrom(s => s.StageId != null ? (int)s.StageId : 1))
+                .ForMember(d => d.StageName, o => o.MapFrom(s => s.PipelineStage != null ? s.PipelineStage.Name : "Shortlisted"))
+                .ForMember(d => d.Interviews, o => o.MapFrom(s => s.Interviews.OrderBy(i => i.StageId)));
+
+            CreateMap<Interview, InterviewDto>()
+                .ForMember(d => d.RoundName, o => o.MapFrom(s => s.Stage != null ? s.Stage.Name : string.Empty));
+
+            CreateMap<PipelineStage, PipelineStageDto>();
+
             // Users
             CreateMap<User, UserSummaryDto>()
                 .ForMember(d => d.Role, o => o.MapFrom(s => RoleCodes.ToDisplayName(s.Role.RoleCode)));
