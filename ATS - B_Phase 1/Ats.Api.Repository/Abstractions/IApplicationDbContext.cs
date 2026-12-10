@@ -28,5 +28,6 @@ namespace Ats.Api.Repository
         DbSet<CallStatuses> CallStatuses { get; set; }
         DbSet<ScreeningStatus> ScreeningStatuses { get; set; }
         DbSet<ApplicationRemark> ApplicationRemarks { get; set; }
+        DbSet<AtsScoreRequest> AtsScoreRequests { get; set; }
     }
 }

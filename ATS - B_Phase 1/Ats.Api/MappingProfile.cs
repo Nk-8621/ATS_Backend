@@ -48,6 +48,7 @@ namespace Ats.Api
                 .ForMember(d => d.SourceName, o => o.MapFrom(s => s.Candidate.Source != null ? s.Candidate.Source.Name : string.Empty))
                 .ForMember(d => d.Resume, o => o.Ignore())
                 .ForMember(d => d.Pan, o => o.Ignore())
+                .ForMember(d => d.AtsScore, o => o.Ignore())
                 .ForMember(d => d.CreatedOn, o => o.MapFrom(s => DateTime.SpecifyKind(s.CreatedOn, DateTimeKind.Utc)));
 
             CreateMap<CandidateSource, CandidateSourceDto>();

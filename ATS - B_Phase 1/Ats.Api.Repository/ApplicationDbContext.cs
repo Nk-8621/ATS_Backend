@@ -25,6 +25,7 @@ namespace Ats.Api.Repository
         public DbSet<CallStatuses> CallStatuses { get; set; }
         public DbSet<ScreeningStatus> ScreeningStatuses { get; set; }
         public DbSet<ApplicationRemark> ApplicationRemarks { get; set; }
+        public DbSet<AtsScoreRequest> AtsScoreRequests { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -119,6 +120,15 @@ namespace Ats.Api.Repository
                 .WithMany()
                 .HasForeignKey(e => e.CreatedBy)
                 .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<AtsScoreRequest>(entity =>
+            {
+                entity.Property(e => e.Status).HasDefaultValue("Pending");
+                entity.Property(e => e.RequestedOn).HasDefaultValueSql("(SYSUTCDATETIME())");
+                entity.HasIndex(e => e.ApplicationId, "UX_AtsScore_OneOpenPerApplication").IsUnique().HasFilter("[Status] IN ('Pending', 'Processing')");
+                entity.HasOne(e => e.Application).WithMany().HasForeignKey(e => e.ApplicationId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne(e => e.ResumeDocument).WithMany().HasForeignKey(e => e.ResumeDocumentId).OnDelete(DeleteBehavior.Restrict);
             });
 
             base.OnModelCreating(modelBuilder);

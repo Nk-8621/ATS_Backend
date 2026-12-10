@@ -19,6 +19,8 @@ namespace Ats.Api.Logic.Extensions
             services.Configure<FileStorageOptions>(configuration.GetSection(FileStorageOptions.SectionName));
             services.AddSingleton<IFileStorageService, LocalFileStorageService>();
             services.AddScoped<IScrenningCalling, ScreeningCallingService>();
+            services.AddScoped<IAtsScoreService, AtsScoreService>();
+            services.Configure<AtsScoringOptions>(configuration.GetSection(AtsScoringOptions.SectionName));
 
             return services;
         }

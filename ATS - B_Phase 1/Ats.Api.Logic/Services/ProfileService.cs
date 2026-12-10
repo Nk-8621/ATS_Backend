@@ -30,17 +30,20 @@ namespace Ats.Api.Logic.Services
     {
         private readonly IApplicationDbContext _context;
         private readonly IFileStorageService _fileStorage;
+        private readonly IAtsScoreService _atsScoreService;
         private readonly ILogger<ProfileService> _log;
         private readonly IMapper _mapper;
 
         public ProfileService(
             IApplicationDbContext context,
             IFileStorageService fileStorage,
+            IAtsScoreService atsScoreService,
             ILogger<ProfileService> log,
             IMapper mapper)
         {
             _context = context;
             _fileStorage = fileStorage;
+            _atsScoreService = atsScoreService;
             _log = log;
             _mapper = mapper;
         }
@@ -217,7 +220,7 @@ namespace Ats.Api.Logic.Services
             return profile;
         }
 
-        /// <summary>Adds the current resume and PAN file names to each profile.</summary>
+        /// <summary>Adds the current resume and PAN file names and the latest ATS score to each profile.</summary>
         private async Task AddFilesAsync(List<ProfileDto> profiles, CancellationToken ct)
         {
             if (profiles.Count == 0) return;
@@ -228,11 +231,14 @@ namespace Ats.Api.Logic.Services
                 .OrderByDescending(d => d.DocumentId)
                 .ToListAsync(ct);
 
+            var scores = await _atsScoreService.GetLatestAsync(profiles.Select(p => p.ApplicationId).ToList(), ct);
+
             foreach (var profile in profiles)
             {
                 var mine = documents.Where(d => d.OwnerId == profile.CandidateId).ToList();
                 profile.Resume = ToDto(mine.FirstOrDefault(d => d.DocType == DocumentTypes.Resume));
                 profile.Pan = ToDto(mine.FirstOrDefault(d => d.DocType == DocumentTypes.Pan));
+                profile.AtsScore = scores.GetValueOrDefault(profile.ApplicationId);
             }
 
             static DocumentDto? ToDto(Document? d) =>

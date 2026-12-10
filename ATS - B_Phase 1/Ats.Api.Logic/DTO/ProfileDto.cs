@@ -17,6 +17,9 @@ namespace Ats.Api.Logic.DTO
         public string SourceName { get; set; } = string.Empty;
         public DocumentDto? Resume { get; set; }
         public DocumentDto? Pan { get; set; }
+
+        /// <summary>Latest ATS score state; null if never requested.</summary>
+        public AtsScoreDto? AtsScore { get; set; }
         public DateTime CreatedOn { get; set; }
     }
 }
