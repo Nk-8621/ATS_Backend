@@ -25,5 +25,8 @@ namespace Ats.Api.Repository
         DbSet<PipelineStage> PipelineStages { get; set; }
         DbSet<Interview> Interviews { get; set; }
         DbSet<StatusHistory> StatusHistories { get; set; }
+        DbSet<CallStatuses> CallStatuses { get; set; }
+        DbSet<ScreeningStatus> ScreeningStatuses { get; set; }
+        DbSet<ApplicationRemark> ApplicationRemarks { get; set; }
     }
 }

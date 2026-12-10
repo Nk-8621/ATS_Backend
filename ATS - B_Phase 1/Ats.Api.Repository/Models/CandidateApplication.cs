@@ -43,6 +43,12 @@ public partial class CandidateApplication
     [ForeignKey(nameof(RequisitionId))]
     public virtual Requisition Requisition { get; set; } = null!;
 
+    [ForeignKey(nameof(CallStatusId))]
+    public virtual CallStatuses CallStatus { get; set; } = null!;
+
+    [ForeignKey(nameof(ScreeningStatusId))]
+    public virtual ScreeningStatus ScreeningStatus { get; set; } = null!;
+
     [ForeignKey(nameof(StageId))]
     public virtual PipelineStage? PipelineStage { get; set; }
 
