@@ -54,12 +54,6 @@ try
     {
         options.SwaggerDoc("v1", new OpenApiInfo { Title = "ATS API", Version = "v1" });
 
-        var xml = Path.Combine(AppContext.BaseDirectory, "Ats.Api.xml");
-        if (File.Exists(xml))
-        {
-            options.IncludeXmlComments(xml);
-        }
-
         options.AddSecurityDefinition("DevUser", new OpenApiSecurityScheme
         {
             Type = SecuritySchemeType.ApiKey,
