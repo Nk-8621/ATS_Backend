@@ -1,7 +1,9 @@
 using Ats.Api;
 using Ats.Api.Logic.Extensions;
 using Ats.Api.Middleware;
+using Ats.Api.Repository;
 using Ats.Api.Repository.Extensions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.OpenApi.Models;
 using Serilog;
 using Serilog.Events;
@@ -83,6 +85,19 @@ try
     builder.Services.AddAtsApiLogic(configuration);
 
     var app = builder.Build();
+
+    // Open the database connection and build the EF model at start-up, so the first screen doesn't wait for it.
+    using (var scope = app.Services.CreateScope())
+    {
+        try
+        {
+            await scope.ServiceProvider.GetRequiredService<ApplicationDbContext>().Users.AnyAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Database warm-up failed; the first request will try again");
+        }
+    }
 
     app.UseSerilogRequestLogging(options =>
     {
