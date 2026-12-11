@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
+using Microsoft.EntityFrameworkCore;
 
 namespace Ats.Api.Repository.Models;
 
@@ -21,6 +22,56 @@ public partial class Interview
     [StringLength(2000)]
     public string? Feedback { get; set; }
 
+    /// <summary>Technical, Managerial, HR or Client.</summary>
+    [StringLength(12)]
+    [Unicode(false)]
+    public string RoundType { get; set; } = "Technical";
+
+    public short DurationMin { get; set; } = 45;
+
+    /// <summary>Online, Offline or Telephonic.</summary>
+    [StringLength(10)]
+    [Unicode(false)]
+    public string Mode { get; set; } = "Online";
+
+    [StringLength(40)]
+    public string? Platform { get; set; }
+
+    [StringLength(500)]
+    public string? MeetingLink { get; set; }
+
+    [StringLength(200)]
+    public string? Location { get; set; }
+
+    [StringLength(10)]
+    [Unicode(false)]
+    public string? ContactPhone { get; set; }
+
+    [StringLength(1000)]
+    public string? CandidateNote { get; set; }
+
+    [StringLength(1000)]
+    public string? PanelNote { get; set; }
+
+    /// <summary>Scheduled, Completed (all scorecards in), Cancelled or NoShow.</summary>
+    [StringLength(10)]
+    [Unicode(false)]
+    public string Status { get; set; } = "Scheduled";
+
+    public byte RescheduleCount { get; set; }
+
+    /// <summary>Panel decision once every scorecard is in: Selected, Further round, On hold, Rejected.</summary>
+    [StringLength(15)]
+    [Unicode(false)]
+    public string? Outcome { get; set; }
+
+    [StringLength(200)]
+    public string? CancelReason { get; set; }
+
+    public DateTime? CancelledOn { get; set; }
+
+    public int? CancelledBy { get; set; }
+
     public int CreatedBy { get; set; }
 
     public DateTime CreatedOn { get; set; }
@@ -34,4 +85,10 @@ public partial class Interview
 
     [ForeignKey(nameof(StageId))]
     public virtual PipelineStage Stage { get; set; } = null!;
+
+    public virtual ICollection<InterviewPanelMember> PanelMembers { get; set; } = new List<InterviewPanelMember>();
+
+    public virtual ICollection<InterviewScorecard> Scorecards { get; set; } = new List<InterviewScorecard>();
+
+    public virtual ICollection<InterviewEvent> Events { get; set; } = new List<InterviewEvent>();
 }

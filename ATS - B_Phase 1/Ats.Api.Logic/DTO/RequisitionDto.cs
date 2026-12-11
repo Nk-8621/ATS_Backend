@@ -18,5 +18,26 @@ namespace Ats.Api.Logic.DTO
 
         /// <summary>The day it was Closed; null while Open / On hold.</summary>
         public DateOnly? EndDate { get; set; }
+
+        /// <summary>"Internal" or "Client".</summary>
+        public string HireType { get; set; } = string.Empty;
+
+        /// <summary>Client name for client hires; null for internal hires.</summary>
+        public string? ClientName { get; set; }
+
+        /// <summary>Whether the requisition has a job description.</summary>
+        public bool HasJd { get; set; }
+
+        /// <summary>Active candidate profiles on the requisition.</summary>
+        public int Profiles { get; set; }
+
+        /// <summary>Candidates at Interview Scheduled, Round 1, Round 2 or HR Round.</summary>
+        public int InInterview { get; set; }
+
+        /// <summary>Candidates at Selected, Offered or Joined.</summary>
+        public int Offers { get; set; }
+
+        /// <summary>Candidates who have joined (openings filled).</summary>
+        public int Filled { get; set; }
     }
 }

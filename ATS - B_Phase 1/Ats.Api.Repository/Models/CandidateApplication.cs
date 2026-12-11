@@ -29,6 +29,14 @@ public partial class CandidateApplication
 
     public bool IsActive { get; set; }
 
+    /// <summary>When the recruiter should call back (call status "Call back").</summary>
+    public DateTime? CallbackAt { get; set; }
+
+    /// <summary>Manual hand-over to KEKA for onboarding (no integration in Phase 1).</summary>
+    public DateTime? KekaPushedOn { get; set; }
+
+    public int? KekaPushedBy { get; set; }
+
     public int CreatedBy { get; set; }
 
     public DateTime CreatedOn { get; set; }

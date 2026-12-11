@@ -9,6 +9,8 @@ namespace Ats.Api.Logic.Common.Constants
         public const int Qualification = 100;
         public const decimal ExperienceMax = 60m;
         public const decimal CtcMax = 9999.99m;
+        public const int Company = 150;
+        public const int NoticePeriod = 30;
     }
 
     /// <summary>Default status ids for a new profile (CallStatuses / ScreeningStatuses in 02_reference_data.sql).</summary>

@@ -29,5 +29,12 @@ namespace Ats.Api.Repository
         DbSet<ScreeningStatus> ScreeningStatuses { get; set; }
         DbSet<ApplicationRemark> ApplicationRemarks { get; set; }
         DbSet<AtsScoreRequest> AtsScoreRequests { get; set; }
+        DbSet<Interviewer> Interviewers { get; set; }
+        DbSet<InterviewPanelMember> InterviewPanelMembers { get; set; }
+        DbSet<InterviewScorecard> InterviewScorecards { get; set; }
+        DbSet<ScorecardRating> ScorecardRatings { get; set; }
+        DbSet<InterviewEvent> InterviewEvents { get; set; }
+        DbSet<EvaluationCriterion> EvaluationCriteria { get; set; }
+        DbSet<KpiTarget> KpiTargets { get; set; }
     }
 }

@@ -26,6 +26,13 @@ namespace Ats.Api.Repository
         public DbSet<ScreeningStatus> ScreeningStatuses { get; set; }
         public DbSet<ApplicationRemark> ApplicationRemarks { get; set; }
         public DbSet<AtsScoreRequest> AtsScoreRequests { get; set; }
+        public DbSet<Interviewer> Interviewers { get; set; }
+        public DbSet<InterviewPanelMember> InterviewPanelMembers { get; set; }
+        public DbSet<InterviewScorecard> InterviewScorecards { get; set; }
+        public DbSet<ScorecardRating> ScorecardRatings { get; set; }
+        public DbSet<InterviewEvent> InterviewEvents { get; set; }
+        public DbSet<EvaluationCriterion> EvaluationCriteria { get; set; }
+        public DbSet<KpiTarget> KpiTargets { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -92,8 +99,13 @@ namespace Ats.Api.Repository
 
             modelBuilder.Entity<Interview>(entity =>
             {
-                entity.HasIndex(e => new { e.ApplicationId, e.StageId }).IsUnique();
+                // One ACTIVE interview per round (UX_Interviews_ActiveRound); cancelled / no-show rows are history.
+                entity.HasIndex(e => new { e.ApplicationId, e.StageId }, "UX_Interviews_ActiveRound").IsUnique().HasFilter("[Status] IN ('Scheduled', 'Completed')");
                 entity.Property(e => e.CreatedOn).HasDefaultValueSql("(SYSUTCDATETIME())");
+                entity.Property(e => e.ContactPhone).IsFixedLength();
+                // Every existing screen (pipeline, profiles, status tracker) sees only the active round.
+                // The Interviews module reads cancelled / no-show rows with IgnoreQueryFilters().
+                entity.HasQueryFilter(e => e.Status == "Scheduled" || e.Status == "Completed");
                 entity.HasOne(e => e.Application).WithMany(a => a.Interviews).HasForeignKey(e => e.ApplicationId).OnDelete(DeleteBehavior.Restrict);
                 entity.HasOne(e => e.Stage).WithMany().HasForeignKey(e => e.StageId).OnDelete(DeleteBehavior.Restrict);
             });
@@ -129,6 +141,44 @@ namespace Ats.Api.Repository
                 entity.HasIndex(e => e.ApplicationId, "UX_AtsScore_OneOpenPerApplication").IsUnique().HasFilter("[Status] IN ('Pending', 'Processing')");
                 entity.HasOne(e => e.Application).WithMany().HasForeignKey(e => e.ApplicationId).OnDelete(DeleteBehavior.Restrict);
                 entity.HasOne(e => e.ResumeDocument).WithMany().HasForeignKey(e => e.ResumeDocumentId).OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<Interviewer>(entity =>
+            {
+                entity.Property(e => e.CreatedOn).HasDefaultValueSql("(SYSUTCDATETIME())");
+            });
+
+            modelBuilder.Entity<InterviewPanelMember>(entity =>
+            {
+                entity.HasKey(e => new { e.InterviewId, e.InterviewerId });
+                entity.HasOne(e => e.Interview).WithMany(i => i.PanelMembers).HasForeignKey(e => e.InterviewId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne(e => e.Interviewer).WithMany().HasForeignKey(e => e.InterviewerId).OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<InterviewScorecard>(entity =>
+            {
+                entity.HasIndex(e => new { e.InterviewId, e.InterviewerId }).IsUnique();
+                entity.Property(e => e.RecordedOn).HasDefaultValueSql("(SYSUTCDATETIME())");
+                entity.HasOne(e => e.Interview).WithMany(i => i.Scorecards).HasForeignKey(e => e.InterviewId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne(e => e.Interviewer).WithMany().HasForeignKey(e => e.InterviewerId).OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<ScorecardRating>(entity =>
+            {
+                entity.HasKey(e => new { e.ScorecardId, e.Criterion });
+                entity.HasOne(e => e.Scorecard).WithMany(s => s.Ratings).HasForeignKey(e => e.ScorecardId).OnDelete(DeleteBehavior.Cascade);
+            });
+
+            modelBuilder.Entity<InterviewEvent>(entity =>
+            {
+                entity.Property(e => e.CreatedOn).HasDefaultValueSql("(SYSUTCDATETIME())");
+                entity.HasOne(e => e.Interview).WithMany(i => i.Events).HasForeignKey(e => e.InterviewId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne(e => e.CreatedByUser).WithMany().HasForeignKey(e => e.CreatedBy).OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<KpiTarget>(entity =>
+            {
+                entity.HasIndex(e => new { e.RecruiterUserId, e.KpiCode }).IsUnique();
             });
 
             base.OnModelCreating(modelBuilder);

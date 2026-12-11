@@ -31,6 +31,8 @@ namespace Ats.Api.Logic.DTO
 
         public string? Remark { get; set; } =null;
 
+        public DateTime? CallbackAt { get; set; }
+
 
     }
 }

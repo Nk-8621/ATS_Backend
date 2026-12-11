@@ -12,5 +12,12 @@ namespace Ats.Api.Logic.DTO
         public int Openings { get; set; }
         public bool HasJd { get; set; }
         public string? JdFileName { get; set; }
+
+        /// <summary>Location and status of the requisition (shown with the JD).</summary>
+        public string Location { get; set; } = string.Empty;
+        public string Status { get; set; } = string.Empty;
+
+        /// <summary>How many of the six JD fields are filled (experience, qualification, budget, notice period, key skills, responsibilities).</summary>
+        public int FilledFields { get; set; }
     }
 }

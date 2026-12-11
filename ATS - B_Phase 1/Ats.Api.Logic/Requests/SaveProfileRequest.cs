@@ -24,5 +24,8 @@ namespace Ats.Api.Logic.Requests
 
         /// <summary>CandidateSources id. Defaults to 1 (Manual upload).</summary>
         public int? SourceId { get; set; }
+        public string? CurrentCompany { get; set; }
+        public decimal? ExpectedCtcLpa { get; set; }
+        public string? NoticePeriod { get; set; }
     }
 }

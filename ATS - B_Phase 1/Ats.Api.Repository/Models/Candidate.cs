@@ -40,6 +40,15 @@ public partial class Candidate
 
     public byte SourceId { get; set; }
 
+    [StringLength(150)]
+    public string? CurrentCompany { get; set; }
+
+    [Column(TypeName = "decimal(6, 2)")]
+    public decimal? ExpectedCtcLpa { get; set; }
+
+    [StringLength(30)]
+    public string? NoticePeriod { get; set; }
+
     public int CreatedBy { get; set; }
 
     public DateTime CreatedOn { get; set; }

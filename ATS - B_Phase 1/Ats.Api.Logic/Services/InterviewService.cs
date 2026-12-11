@@ -1,0 +1,739 @@
+using System.Text.RegularExpressions;
+using Ats.Api.Logic.Abstractions;
+using Ats.Api.Logic.Common.Constants;
+using Ats.Api.Logic.CustomExceptions;
+using Ats.Api.Logic.DTO;
+using Ats.Api.Logic.Extensions;
+using Ats.Api.Logic.Helpers;
+using Ats.Api.Logic.Requests;
+using Ats.Api.Logic.Responses;
+using Ats.Api.Repository;
+using Ats.Api.Repository.Models;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+
+namespace Ats.Api.Logic.Services
+{
+    /// <summary>
+    /// Interview Management: scheduling with a panel, rescheduling, cancelling / no-show, scorecards per panel member
+    /// and the panel decision. Rules:
+    /// - Recruiters work on their own requisitions' candidates; the HR Manager on all.
+    /// - One active interview per round (Round 1, Round 2, HR Round); cancelled / no-show rows stay as history.
+    /// - A round can be scheduled only after the earlier rounds are Completed (all scorecards in).
+    /// - Interviews start Monday to Saturday, 09:00 to 18:59 (India time), in the future, and must not clash
+    ///   with another active interview of the candidate or of any panel member.
+    /// - Scorecards open when the interview has ended. When every panel member's scorecard is in, the interview is
+    ///   Completed and its outcome is the majority recommendation (a tie goes to the more cautious one).
+    /// - Phase 1: the recruiter records the scorecard for each panel member (interviewers do not sign in yet).
+    /// </summary>
+    public class InterviewService : IInterviewService
+    {
+        private readonly IApplicationDbContext _context;
+        private readonly ILogger<InterviewService> _log;
+
+        public InterviewService(IApplicationDbContext context, ILogger<InterviewService> log)
+        {
+            _context = context;
+            _log = log;
+        }
+
+        /* ---------------------------------------------------------------- reads */
+
+        public async Task<List<InterviewListItemDto>> GetInterviewsAsync(DateTime? from, DateTime? to, int? recruiterUserId, int? applicationId, CancellationToken ct)
+        {
+            var me = CurrentUserContextHelper.GetRequiredUser();
+            var query = VisibleInterviews(me);
+            if (from is not null) query = query.Where(i => i.ScheduledAt >= from);
+            if (to is not null) query = query.Where(i => i.ScheduledAt < to);
+            if (me.IsHrManager && recruiterUserId is not null) query = query.Where(i => i.Application.Requisition.RecruiterUserId == recruiterUserId);
+            if (applicationId is not null) query = query.Where(i => i.ApplicationId == applicationId);
+
+            var interviews = await IncludeForList(query).OrderBy(i => i.ScheduledAt).ToListAsync(ct);
+            return interviews.Select(ToListItem).ToList();
+        }
+
+        public async Task<InterviewDetailDto> GetInterviewAsync(int interviewId, CancellationToken ct)
+        {
+            var me = CurrentUserContextHelper.GetRequiredUser();
+            return await LoadDetailAsync(me, interviewId, ct);
+        }
+
+        public async Task<List<SchedulableCandidateDto>> GetSchedulableAsync(CancellationToken ct)
+        {
+            var me = CurrentUserContextHelper.GetRequiredUser();
+            var applications = await _context.CandidateApplications
+                .Include(a => a.Candidate)
+                .Include(a => a.Requisition)
+                .Include(a => a.PipelineStage)
+                .Include(a => a.Interviews)
+                .Where(a => a.IsActive && a.ScreeningStatusId == PipelineIds.ScreeningShortlisted
+                         && a.StageId != null && a.StageId <= InterviewLimits.HrRoundStageId
+                         && a.Requisition.Status != RequisitionStatus.Closed && !a.Requisition.IsDeleted
+                         && (me.IsHrManager || a.Requisition.RecruiterUserId == me.UserId))
+                .OrderBy(a => a.Candidate.FullName)
+                .ToListAsync(ct);
+            var stages = await StageNamesAsync(ct);
+
+            var result = new List<SchedulableCandidateDto>();
+            foreach (var a in applications)
+            {
+                var next = NextRound(a.Interviews);
+                if (next is null) continue;
+                var last = a.Interviews.Where(i => i.StageId < next).OrderByDescending(i => i.StageId).FirstOrDefault();
+                result.Add(new SchedulableCandidateDto
+                {
+                    ApplicationId = a.ApplicationId,
+                    CandidateName = a.Candidate.FullName,
+                    ExperienceYrs = a.Candidate.ExperienceYrs,
+                    NoticePeriod = a.Candidate.NoticePeriod,
+                    RequisitionId = a.RequisitionId,
+                    ReqCode = a.Requisition.ReqCode,
+                    Title = a.Requisition.Title,
+                    ClientName = a.Requisition.ClientName,
+                    StageName = a.PipelineStage?.Name ?? string.Empty,
+                    NextStageId = next.Value,
+                    NextRoundName = stages[next.Value],
+                    LastRoundSummary = last is null ? null : $"{stages[last.StageId]} · {last.Outcome}",
+                    Mobile = a.Candidate.Mobile
+                });
+            }
+            return result;
+        }
+
+        public async Task<List<InterviewerDto>> GetPanelAsync(CancellationToken ct)
+        {
+            CurrentUserContextHelper.GetRequiredUser();
+            var now = AppClock.Now;
+            var weekStart = now.Date.AddDays(-(((int)now.DayOfWeek + 6) % 7));
+            var weekEnd = weekStart.AddDays(7);
+
+            var interviewers = await _context.Interviewers.Where(i => i.IsActive).OrderBy(i => i.FullName).ToListAsync(ct);
+            var panel = await _context.InterviewPanelMembers
+                .Select(p => new { p.InterviewerId, p.Interview.ScheduledAt, p.Interview.DurationMin, p.Interview.Status, p.Interview.RoundType, Submitted = p.Interview.Scorecards.Any(s => s.InterviewerId == p.InterviewerId) })
+                .ToListAsync(ct);
+            var ratings = await _context.InterviewScorecards
+                .GroupBy(s => s.InterviewerId)
+                .Select(g => new { InterviewerId = g.Key, Avg = g.Average(s => (decimal)s.OverallRating) })
+                .ToListAsync(ct);
+
+            return interviewers.Select(i =>
+            {
+                var mine = panel.Where(p => p.InterviewerId == i.InterviewerId).ToList();
+                return new InterviewerDto
+                {
+                    InterviewerId = i.InterviewerId,
+                    FullName = i.FullName,
+                    Title = i.Title,
+                    Department = i.Department,
+                    ThisWeek = mine.Count(p => p.ScheduledAt >= weekStart && p.ScheduledAt < weekEnd),
+                    Upcoming = mine.Count(p => p.ScheduledAt > now),
+                    PendingFeedback = mine.Count(p => p.Status == InterviewStatuses.Scheduled && p.ScheduledAt.AddMinutes(p.DurationMin) <= now && !p.Submitted),
+                    AverageRatingGiven = ratings.FirstOrDefault(r => r.InterviewerId == i.InterviewerId)?.Avg is decimal avg ? Math.Round(avg, 1) : null,
+                    RoundTypes = mine.Select(p => p.RoundType).Distinct().OrderBy(t => t).ToList()
+                };
+            }).ToList();
+        }
+
+        public async Task<List<BusySlotDto>> GetBusySlotsAsync(DateOnly date, CancellationToken ct)
+        {
+            CurrentUserContextHelper.GetRequiredUser();
+            var start = date.ToDateTime(TimeOnly.MinValue);
+            var end = start.AddDays(1);
+            // Clash checks cover every active interview of the day (also other recruiters' ones: a panel member is shared).
+            var interviews = await _context.Interviews
+                .Where(i => i.ScheduledAt >= start && i.ScheduledAt < end)
+                .Select(i => new
+                {
+                    i.InterviewId,
+                    i.ApplicationId,
+                    i.Application.Candidate.FullName,
+                    Round = i.Stage.Name,
+                    i.ScheduledAt,
+                    i.DurationMin,
+                    Panel = i.PanelMembers.Select(p => p.InterviewerId).ToList()
+                })
+                .ToListAsync(ct);
+            return interviews.Select(i => new BusySlotDto
+            {
+                InterviewId = i.InterviewId,
+                ApplicationId = i.ApplicationId,
+                CandidateName = i.FullName,
+                RoundName = i.Round,
+                Start = i.ScheduledAt,
+                End = i.ScheduledAt.AddMinutes(i.DurationMin),
+                InterviewerIds = i.Panel
+            }).ToList();
+        }
+
+        public async Task<List<CriterionDto>> GetCriteriaAsync(string roundType, int applicationId, CancellationToken ct)
+        {
+            var me = CurrentUserContextHelper.GetRequiredUser();
+            var application = await VisibleApplications(me).Include(a => a.Requisition).ThenInclude(r => r.JobDescription)
+                .FirstOrDefaultAsync(a => a.ApplicationId == applicationId, ct)
+                ?? throw new DataNotFoundException("The candidate was not found.");
+            if (!RoundTypes.All.Contains(roundType)) throw new DataNotFoundException("The round type was not found.");
+            return await CriteriaForAsync(roundType, application.Requisition.JobDescription?.KeySkills, ct);
+        }
+
+        /* ---------------------------------------------------------------- schedule / edit / reschedule / cancel */
+
+        public async Task<InterviewDetailDto> ScheduleAsync(SaveInterviewDetailsRequest? request, CancellationToken ct)
+        {
+            var me = CurrentUserContextHelper.GetRequiredUser();
+            var errors = new ValidationErrors();
+            if (request is null) { errors.Add("request", "Fill in the interview details."); errors.ThrowIfAny(); }
+
+            var application = request!.ApplicationId is null ? null : await VisibleApplications(me)
+                .Include(a => a.Candidate)
+                .Include(a => a.Requisition)
+                .Include(a => a.PipelineStage)
+                .Include(a => a.Interviews)
+                .FirstOrDefaultAsync(a => a.ApplicationId == request.ApplicationId, ct);
+            if (application is null) errors.Add("applicationId", "Choose the candidate.");
+            else
+            {
+                if (application.ScreeningStatusId != PipelineIds.ScreeningShortlisted || application.StageId is null || application.StageId > InterviewLimits.HrRoundStageId)
+                    errors.Add("applicationId", "Only shortlisted candidates who are still in the interview stages can be scheduled.");
+                if (application.Requisition.Status == RequisitionStatus.Closed)
+                    errors.Add("applicationId", "The requisition is closed.");
+
+                var stageId = request.StageId;
+                if (stageId is null || stageId < InterviewLimits.Round1StageId || stageId > InterviewLimits.HrRoundStageId)
+                    errors.Add("stageId", "Choose the round: Round 1, Round 2 or HR Round.");
+                else
+                {
+                    if (application.Interviews.Any(i => i.StageId == stageId))
+                        errors.Add("stageId", "This round is already scheduled. Reschedule it instead.");
+                    var earlier = application.Interviews.Where(i => i.StageId < stageId).ToList();
+                    for (var s = InterviewLimits.Round1StageId; s < stageId; s++)
+                    {
+                        if (!earlier.Any(i => i.StageId == s && i.Status == InterviewStatuses.Completed))
+                        {
+                            errors.Add("stageId", "The earlier rounds need all their scorecards before this round can be scheduled.");
+                            break;
+                        }
+                    }
+                }
+            }
+
+            var panel = await ValidateDetailsAsync(request, errors, application, null, ct);
+            errors.ThrowIfAny();
+
+            await using var tx = await _context.Database.BeginTransactionIfNoneAsync(ct);
+            var interview = new Interview
+            {
+                ApplicationId = application!.ApplicationId,
+                StageId = (byte)request.StageId!.Value,
+                CreatedBy = me.UserId,
+                Status = InterviewStatuses.Scheduled
+            };
+            ApplyDetails(interview, request, application.Candidate.Mobile);
+            foreach (var (interviewerId, i) in panel.Select((p, i) => (p, i)))
+            {
+                interview.PanelMembers.Add(new InterviewPanelMember { InterviewerId = interviewerId, IsLead = i == 0 });
+            }
+            _context.Interviews.Add(interview);
+            await _context.SaveChangesAsync(ct);
+
+            var names = await InterviewerNamesAsync(panel, ct);
+            AddEvent(interview.InterviewId, InterviewEventTypes.Scheduled, $"Scheduled for {Format(interview.ScheduledAt)} · {interview.RoundType} · {interview.Mode} · panel: {names}", me);
+
+            if (request.MoveToInterviewScheduled && application.StageId < InterviewLimits.InterviewScheduledStageId)
+            {
+                var scheduled = await _context.PipelineStages.FirstAsync(s => s.StageId == InterviewLimits.InterviewScheduledStageId, ct);
+                AddStageHistory(application.ApplicationId, application.PipelineStage?.Name, scheduled.Name, me);
+                application.StageId = scheduled.StageId;
+                application.ModifiedBy = me.UserId;
+                application.ModifiedOn = DateTime.UtcNow;
+            }
+            await _context.SaveChangesAsync(ct);
+            if (tx is not null) await tx.CommitAsync(ct);
+
+            _log.LogInformation("Interview {InterviewId} scheduled for application {ApplicationId} by user {UserId}", interview.InterviewId, application.ApplicationId, me.UserId);
+            return await LoadDetailAsync(me, interview.InterviewId, ct);
+        }
+
+        public async Task<InterviewDetailDto> UpdateAsync(int interviewId, SaveInterviewDetailsRequest? request, CancellationToken ct)
+        {
+            var me = CurrentUserContextHelper.GetRequiredUser();
+            var interview = await LoadForChangeAsync(me, interviewId, ct);
+            var errors = new ValidationErrors();
+            if (request is null) { errors.Add("request", "Fill in the interview details."); errors.ThrowIfAny(); }
+            if (interview.Status != InterviewStatuses.Scheduled) errors.Add("interview", "Only a scheduled interview can be edited.");
+
+            var panel = await ValidateDetailsAsync(request!, errors, interview.Application, interview, ct);
+            var removedWithScorecard = interview.Scorecards.Where(s => !panel.Contains(s.InterviewerId)).ToList();
+            if (removedWithScorecard.Count > 0) errors.Add("interviewerIds", "A panel member who already submitted a scorecard cannot be removed.");
+            errors.ThrowIfAny();
+
+            var oldAt = interview.ScheduledAt;
+            ApplyDetails(interview, request!, interview.Application.Candidate.Mobile);
+            foreach (var gone in interview.PanelMembers.Where(p => !panel.Contains(p.InterviewerId)).ToList())
+            {
+                interview.PanelMembers.Remove(gone);
+            }
+            foreach (var (interviewerId, i) in panel.Select((p, i) => (p, i)))
+            {
+                var member = interview.PanelMembers.FirstOrDefault(p => p.InterviewerId == interviewerId);
+                if (member is null) interview.PanelMembers.Add(new InterviewPanelMember { InterviewId = interview.InterviewId, InterviewerId = interviewerId, IsLead = i == 0 });
+                else member.IsLead = i == 0;
+            }
+            interview.ModifiedBy = me.UserId;
+            interview.ModifiedOn = DateTime.UtcNow;
+            if (oldAt != interview.ScheduledAt)
+            {
+                interview.RescheduleCount++;
+                AddEvent(interview.InterviewId, InterviewEventTypes.Rescheduled, $"Rescheduled from {Format(oldAt)} to {Format(interview.ScheduledAt)} · details edited", me);
+            }
+            AddEvent(interview.InterviewId, InterviewEventTypes.Edited, $"Interview details updated · panel: {await InterviewerNamesAsync(panel, ct)}", me);
+            await _context.SaveChangesAsync(ct);
+            return await LoadDetailAsync(me, interviewId, ct);
+        }
+
+        public async Task<InterviewDetailDto> RescheduleAsync(int interviewId, RescheduleInterviewRequest? request, CancellationToken ct)
+        {
+            var me = CurrentUserContextHelper.GetRequiredUser();
+            var interview = await LoadForChangeAsync(me, interviewId, ct);
+            var errors = new ValidationErrors();
+            if (interview.Status != InterviewStatuses.Scheduled) errors.Add("interview", "Only a scheduled interview can be rescheduled.");
+            if (interview.Scorecards.Count > 0) errors.Add("interview", "Scorecards are already recorded for this interview.");
+            var reason = Clean(request?.Reason);
+            if (reason is null) errors.Add("reason", "Choose the reason for rescheduling.");
+            else if (reason.Length > InterviewLimits.Reason) errors.Add("reason", $"Keep the reason under {InterviewLimits.Reason} characters.");
+            var note = Clean(request?.Note);
+            if (note?.Length > InterviewLimits.Reason) errors.Add("note", $"Keep the note under {InterviewLimits.Reason} characters.");
+            var duration = request?.DurationMin ?? interview.DurationMin;
+            ValidateSlot(request?.ScheduledAt, duration, errors);
+            if (request?.ScheduledAt is not null && !errors.HasErrors)
+                await ValidateClashesAsync(interview.ApplicationId, interview.PanelMembers.Select(p => p.InterviewerId).ToList(), request.ScheduledAt.Value, duration, interview.InterviewId, errors, ct);
+            errors.ThrowIfAny();
+
+            var oldAt = interview.ScheduledAt;
+            interview.ScheduledAt = Minute(request!.ScheduledAt!.Value);
+            interview.DurationMin = (short)duration;
+            interview.RescheduleCount++;
+            interview.ModifiedBy = me.UserId;
+            interview.ModifiedOn = DateTime.UtcNow;
+            AddEvent(interview.InterviewId, InterviewEventTypes.Rescheduled, $"Rescheduled from {Format(oldAt)} to {Format(interview.ScheduledAt)} · {reason}{(note is null ? "" : " · " + note)}", me);
+            await _context.SaveChangesAsync(ct);
+            return await LoadDetailAsync(me, interviewId, ct);
+        }
+
+        public async Task<InterviewDetailDto> CancelAsync(int interviewId, CancelInterviewRequest? request, CancellationToken ct)
+        {
+            var me = CurrentUserContextHelper.GetRequiredUser();
+            var interview = await LoadForChangeAsync(me, interviewId, ct);
+            var errors = new ValidationErrors();
+            var noShow = request?.NoShow == true;
+            if (interview.Status != InterviewStatuses.Scheduled) errors.Add("interview", "Only a scheduled interview can be cancelled.");
+            if (interview.Scorecards.Count > 0) errors.Add("interview", "Scorecards are already recorded for this interview.");
+            if (noShow && interview.ScheduledAt > AppClock.Now) errors.Add("noShow", "A no-show can be marked only after the interview start time.");
+            var reason = Clean(request?.Reason);
+            if (reason is null) errors.Add("reason", "Choose the reason.");
+            else if (reason.Length > InterviewLimits.Reason) errors.Add("reason", $"Keep the reason under {InterviewLimits.Reason} characters.");
+            errors.ThrowIfAny();
+
+            interview.Status = noShow ? InterviewStatuses.NoShow : InterviewStatuses.Cancelled;
+            interview.CancelReason = reason;
+            interview.CancelledOn = DateTime.UtcNow;
+            interview.CancelledBy = me.UserId;
+            AddEvent(interview.InterviewId, noShow ? InterviewEventTypes.NoShow : InterviewEventTypes.Cancelled, $"{(noShow ? "Marked as no-show" : "Cancelled")} · {reason}", me);
+            await _context.SaveChangesAsync(ct);
+            return await LoadDetailAsync(me, interviewId, ct);
+        }
+
+        /* ---------------------------------------------------------------- scorecards */
+
+        public async Task<InterviewDetailDto> SaveScorecardAsync(int interviewId, int interviewerId, SaveScorecardRequest? request, CancellationToken ct)
+        {
+            var me = CurrentUserContextHelper.GetRequiredUser();
+            var interview = await LoadForChangeAsync(me, interviewId, ct);
+            var errors = new ValidationErrors();
+            if (interview.Status is not (InterviewStatuses.Scheduled or InterviewStatuses.Completed)) errors.Add("interview", "This interview was cancelled.");
+            if (interview.ScheduledAt.AddMinutes(interview.DurationMin) > AppClock.Now) errors.Add("interview", "Scorecards open when the interview has ended.");
+            if (!interview.PanelMembers.Any(p => p.InterviewerId == interviewerId)) errors.Add("interviewerId", "This person is not on the interview panel.");
+
+            var criteria = await CriteriaForAsync(interview.RoundType, interview.Application.Requisition.JobDescription?.KeySkills, ct);
+            var given = (request?.Ratings ?? [])
+                .Where(r => !string.IsNullOrWhiteSpace(r.Criterion))
+                .GroupBy(r => r.Criterion!.Trim(), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.Last().Rating, StringComparer.OrdinalIgnoreCase);
+            if (criteria.Any(c => !given.TryGetValue(c.Name, out var v) || v is null || v < 1 || v > 5)) errors.Add("ratings", "Rate every criterion from 1 to 5.");
+            if (request?.OverallRating is null || request.OverallRating < 1 || request.OverallRating > 5) errors.Add("overallRating", "Give an overall rating from 1 to 5.");
+            if (request?.Recommendation is null || !Recommendations.CautiousFirst.Contains(request.Recommendation)) errors.Add("recommendation", "Choose a recommendation.");
+            var strengths = Clean(request?.Strengths);
+            if (strengths is null || strengths.Length < 5) errors.Add("strengths", "Add the strengths.");
+            else if (strengths.Length > InterviewLimits.Strengths) errors.Add("strengths", $"Keep this under {InterviewLimits.Strengths} characters.");
+            var improvements = Clean(request?.Improvements);
+            if (improvements?.Length > InterviewLimits.Strengths) errors.Add("improvements", $"Keep this under {InterviewLimits.Strengths} characters.");
+            var comments = Clean(request?.Comments);
+            if (comments is null || comments.Length < InterviewLimits.MinComments) errors.Add("comments", $"Write a short summary (at least {InterviewLimits.MinComments} characters).");
+            else if (comments.Length > InterviewLimits.Comments) errors.Add("comments", $"Keep the comments under {InterviewLimits.Comments} characters.");
+            errors.ThrowIfAny();
+
+            await using var tx = await _context.Database.BeginTransactionIfNoneAsync(ct);
+            var card = interview.Scorecards.FirstOrDefault(s => s.InterviewerId == interviewerId);
+            var isNew = card is null;
+            if (card is null)
+            {
+                card = new InterviewScorecard { InterviewId = interview.InterviewId, InterviewerId = interviewerId, RecordedBy = me.UserId };
+                interview.Scorecards.Add(card);
+            }
+            else
+            {
+                card.ModifiedOn = DateTime.UtcNow;
+                card.Ratings.Clear();
+            }
+            card.OverallRating = (byte)request!.OverallRating!.Value;
+            card.Recommendation = request.Recommendation!;
+            card.Strengths = strengths!;
+            card.Improvements = improvements;
+            card.Comments = comments!;
+            foreach (var c in criteria)
+            {
+                card.Ratings.Add(new ScorecardRating { Criterion = c.Name, IsRoleSpecific = c.IsRoleSpecific, Rating = (byte)given[c.Name]!.Value });
+            }
+
+            var interviewer = await _context.Interviewers.FirstAsync(i => i.InterviewerId == interviewerId, ct);
+            AddEvent(interview.InterviewId, InterviewEventTypes.Feedback, $"Scorecard {(isNew ? "submitted" : "updated")} for {interviewer.FullName} · {card.Recommendation} ({card.OverallRating}/5)", me);
+            Consolidate(interview, interviewerId, card);
+            interview.ModifiedBy = me.UserId;
+            interview.ModifiedOn = DateTime.UtcNow;
+            await _context.SaveChangesAsync(ct);
+            if (tx is not null) await tx.CommitAsync(ct);
+            return await LoadDetailAsync(me, interviewId, ct);
+        }
+
+        /// <summary>All scorecards in → Completed with the majority recommendation; otherwise back to Scheduled.</summary>
+        private static void Consolidate(Interview interview, int savedInterviewerId, InterviewScorecard saved)
+        {
+            var cards = interview.Scorecards.ToList();
+            var complete = interview.PanelMembers.All(p => cards.Any(c => c.InterviewerId == p.InterviewerId));
+            if (!complete)
+            {
+                interview.Status = InterviewStatuses.Scheduled;
+                interview.Outcome = null;
+                interview.Feedback = null;
+                return;
+            }
+            var counts = cards.GroupBy(c => c.Recommendation).ToDictionary(g => g.Key, g => g.Count());
+            string? best = null;
+            foreach (var rec in Recommendations.CautiousFirst)
+            {
+                if (counts.TryGetValue(rec, out var n) && (best is null || n > counts[best])) best = rec;
+            }
+            interview.Status = InterviewStatuses.Completed;
+            interview.Outcome = best;
+            // Keeps the existing screens (pipeline ✔, status tracker) working: they read Feedback.
+            var summary = string.Join("\n", cards.Select(c => $"{(c.InterviewerId == savedInterviewerId ? saved.Recommendation : c.Recommendation)} ({c.OverallRating}/5): {c.Comments}"));
+            interview.Feedback = summary.Length > InterviewLimits.Feedback ? summary[..InterviewLimits.Feedback] : summary;
+        }
+
+        /* ---------------------------------------------------------------- validation */
+
+        private async Task<List<int>> ValidateDetailsAsync(SaveInterviewDetailsRequest request, ValidationErrors errors, CandidateApplication? application, Interview? existing, CancellationToken ct)
+        {
+            if (request.RoundType is null || !RoundTypes.All.Contains(request.RoundType)) errors.Add("roundType", "Choose the round type.");
+            var duration = request.DurationMin ?? 0;
+            if (duration < InterviewLimits.MinDuration || duration > InterviewLimits.MaxDuration) errors.Add("durationMin", $"Duration must be {InterviewLimits.MinDuration} to {InterviewLimits.MaxDuration} minutes.");
+
+            var timeChanged = existing is null || request.ScheduledAt is null || Minute(request.ScheduledAt.Value) != existing.ScheduledAt;
+            if (timeChanged) ValidateSlot(request.ScheduledAt, duration, errors);
+
+            if (request.Mode is null || !InterviewModes.All.Contains(request.Mode)) errors.Add("mode", "Choose the interview mode.");
+            else if (request.Mode == InterviewModes.Online)
+            {
+                var link = Clean(request.MeetingLink);
+                if (string.IsNullOrWhiteSpace(Clean(request.Platform))) errors.Add("platform", "Choose the meeting platform.");
+                else if (Clean(request.Platform)!.Length > InterviewLimits.Platform) errors.Add("platform", "Keep the platform name short.");
+                if (link is null || link.Length < 8) errors.Add("meetingLink", "Paste the meeting link.");
+                else if (link.Length > InterviewLimits.Link) errors.Add("meetingLink", $"Keep the link under {InterviewLimits.Link} characters.");
+            }
+            else if (request.Mode == InterviewModes.Offline)
+            {
+                var location = Clean(request.Location);
+                if (location is null) errors.Add("location", "Choose the location.");
+                else if (location.Length > InterviewLimits.Location) errors.Add("location", $"Keep the location under {InterviewLimits.Location} characters.");
+            }
+            else if (request.Mode == InterviewModes.Telephonic)
+            {
+                var phone = Clean(request.ContactPhone) ?? application?.Candidate.Mobile;
+                if (phone is null || !Regex.IsMatch(phone, "^[6-9][0-9]{9}$")) errors.Add("contactPhone", "Enter a 10-digit mobile number starting with 6-9.");
+            }
+            if (Clean(request.CandidateNote)?.Length > InterviewLimits.Note) errors.Add("candidateNote", $"Keep the instructions under {InterviewLimits.Note} characters.");
+            if (Clean(request.PanelNote)?.Length > InterviewLimits.Note) errors.Add("panelNote", $"Keep the panel note under {InterviewLimits.Note} characters.");
+
+            var panel = (request.InterviewerIds ?? []).Distinct().ToList();
+            if (panel.Count == 0) errors.Add("interviewerIds", "Pick at least one panel member.");
+            else if (panel.Count > InterviewLimits.MaxPanel) errors.Add("interviewerIds", $"Pick up to {InterviewLimits.MaxPanel} panel members.");
+            else
+            {
+                var active = await _context.Interviewers.Where(i => panel.Contains(i.InterviewerId) && i.IsActive).Select(i => i.InterviewerId).ToListAsync(ct);
+                if (active.Count != panel.Count) errors.Add("interviewerIds", "Pick panel members from the list.");
+            }
+
+            if (!errors.HasErrors && application is not null && request.ScheduledAt is not null && (timeChanged || existing is not null))
+                await ValidateClashesAsync(application.ApplicationId, panel, request.ScheduledAt.Value, duration, existing?.InterviewId, errors, ct);
+            return panel;
+        }
+
+        private static void ValidateSlot(DateTime? scheduledAt, int duration, ValidationErrors errors)
+        {
+            if (scheduledAt is null) { errors.Add("scheduledAt", "Choose the date and time."); return; }
+            var at = scheduledAt.Value;
+            if (at <= AppClock.Now) errors.Add("scheduledAt", "Choose a time in the future.");
+            else if (at.DayOfWeek == DayOfWeek.Sunday) errors.Add("scheduledAt", "Sunday is not a working day. Choose Monday to Saturday.");
+            else if (at.Hour < InterviewLimits.FirstStartHour || at.Hour > InterviewLimits.LastStartHour) errors.Add("scheduledAt", "Choose a start time between 09:00 and 18:59.");
+            if (duration < InterviewLimits.MinDuration || duration > InterviewLimits.MaxDuration) errors.Add("durationMin", $"Duration must be {InterviewLimits.MinDuration} to {InterviewLimits.MaxDuration} minutes.");
+        }
+
+        /// <summary>The candidate and every panel member must be free: no overlapping active interview.</summary>
+        private async Task ValidateClashesAsync(int applicationId, List<int> panel, DateTime scheduledAt, int duration, int? skipInterviewId, ValidationErrors errors, CancellationToken ct)
+        {
+            var start = Minute(scheduledAt);
+            var end = start.AddMinutes(duration);
+            var dayStart = start.Date;
+            var sameDay = await _context.Interviews
+                .Where(i => i.ScheduledAt >= dayStart && i.ScheduledAt < dayStart.AddDays(1) && i.InterviewId != (skipInterviewId ?? 0))
+                .Select(i => new { i.ApplicationId, i.ScheduledAt, i.DurationMin, Candidate = i.Application.Candidate.FullName, Panel = i.PanelMembers.Select(p => new { p.InterviewerId, p.Interviewer.FullName }).ToList() })
+                .ToListAsync(ct);
+            foreach (var i in sameDay.Where(i => start < i.ScheduledAt.AddMinutes(i.DurationMin) && i.ScheduledAt < end))
+            {
+                if (i.ApplicationId == applicationId)
+                {
+                    errors.Add("scheduledAt", $"The candidate already has an interview at {i.ScheduledAt:HH:mm}.");
+                    return;
+                }
+                var busy = i.Panel.FirstOrDefault(p => panel.Contains(p.InterviewerId));
+                if (busy is not null)
+                {
+                    errors.Add("scheduledAt", $"{busy.FullName} is in {i.Candidate}'s interview at {i.ScheduledAt:HH:mm}.");
+                    return;
+                }
+            }
+        }
+
+        private static void ApplyDetails(Interview interview, SaveInterviewDetailsRequest request, string candidateMobile)
+        {
+            interview.RoundType = request.RoundType!;
+            interview.DurationMin = (short)request.DurationMin!.Value;
+            if (request.ScheduledAt is not null) interview.ScheduledAt = Minute(request.ScheduledAt.Value);
+            interview.Mode = request.Mode!;
+            interview.Platform = request.Mode == InterviewModes.Online ? Clean(request.Platform) : null;
+            interview.MeetingLink = request.Mode == InterviewModes.Online ? Clean(request.MeetingLink) : null;
+            interview.Location = request.Mode == InterviewModes.Offline ? Clean(request.Location) : null;
+            interview.ContactPhone = request.Mode == InterviewModes.Telephonic ? Clean(request.ContactPhone) ?? candidateMobile : null;
+            interview.CandidateNote = Clean(request.CandidateNote);
+            interview.PanelNote = Clean(request.PanelNote);
+        }
+
+        /* ---------------------------------------------------------------- queries and mapping */
+
+        private IQueryable<CandidateApplication> VisibleApplications(UserDetail me) =>
+            _context.CandidateApplications.Where(a => a.IsActive && !a.Requisition.IsDeleted && (me.IsHrManager || a.Requisition.RecruiterUserId == me.UserId));
+
+        /// <summary>Active and history rows (cancelled / no-show) of the user's candidates.</summary>
+        private IQueryable<Interview> VisibleInterviews(UserDetail me) =>
+            _context.Interviews.IgnoreQueryFilters()
+                .Where(i => i.Application.IsActive && !i.Application.Requisition.IsDeleted
+                         && (me.IsHrManager || i.Application.Requisition.RecruiterUserId == me.UserId));
+
+        private static IQueryable<Interview> IncludeForList(IQueryable<Interview> query) =>
+            query.AsSplitQuery()
+                .Include(i => i.Stage)
+                .Include(i => i.Application).ThenInclude(a => a.Candidate)
+                .Include(i => i.Application).ThenInclude(a => a.PipelineStage)
+                .Include(i => i.Application).ThenInclude(a => a.Requisition).ThenInclude(r => r.Recruiter)
+                .Include(i => i.PanelMembers).ThenInclude(p => p.Interviewer)
+                .Include(i => i.Scorecards);
+
+        private async Task<Interview> LoadForChangeAsync(UserDetail me, int interviewId, CancellationToken ct) =>
+            await VisibleInterviews(me)
+                .Include(i => i.Application).ThenInclude(a => a.Candidate)
+                .Include(i => i.Application).ThenInclude(a => a.Requisition).ThenInclude(r => r.JobDescription)
+                .Include(i => i.PanelMembers)
+                .Include(i => i.Scorecards).ThenInclude(s => s.Ratings)
+                .FirstOrDefaultAsync(i => i.InterviewId == interviewId, ct)
+            ?? throw new DataNotFoundException("The interview was not found.");
+
+        private async Task<InterviewDetailDto> LoadDetailAsync(UserDetail me, int interviewId, CancellationToken ct)
+        {
+            var interview = await IncludeForList(VisibleInterviews(me))
+                .Include(i => i.Application).ThenInclude(a => a.Candidate).ThenInclude(c => c.Source)
+                .Include(i => i.Application).ThenInclude(a => a.Requisition).ThenInclude(r => r.JobDescription)
+                .Include(i => i.Scorecards).ThenInclude(s => s.Ratings)
+                .Include(i => i.Scorecards).ThenInclude(s => s.Interviewer)
+                .Include(i => i.Events).ThenInclude(e => e.CreatedByUser)
+                .FirstOrDefaultAsync(i => i.InterviewId == interviewId, ct)
+                ?? throw new DataNotFoundException("The interview was not found.");
+
+            var a = interview.Application;
+            var others = await IncludeForList(VisibleInterviews(me))
+                .Where(i => i.ApplicationId == a.ApplicationId && i.InterviewId != interviewId)
+                .OrderBy(i => i.ScheduledAt).ToListAsync(ct);
+            var recorders = await _context.Users.Where(u => interview.Scorecards.Select(s => s.RecordedBy).Contains(u.UserId) || u.UserId == interview.CreatedBy)
+                .ToDictionaryAsync(u => u.UserId, u => u.FullName, ct);
+            var docs = await _context.Documents
+                .Where(d => d.OwnerType == DocumentOwnerTypes.Candidate && d.OwnerId == a.CandidateId && !d.IsDeleted)
+                .Select(d => d.DocType).ToListAsync(ct);
+
+            var dto = new InterviewDetailDto();
+            Fill(dto, interview);
+            dto.CandidateNote = interview.CandidateNote;
+            dto.PanelNote = interview.PanelNote;
+            dto.ScheduledByName = recorders.GetValueOrDefault(interview.CreatedBy, string.Empty);
+            dto.Candidate = new InterviewCandidateDto
+            {
+                Mobile = a.Candidate.Mobile,
+                Email = a.Candidate.Email,
+                Location = a.Candidate.Location,
+                Qualification = a.Candidate.Qualification,
+                CtcLpa = a.Candidate.CtcLpa,
+                ExpectedCtcLpa = a.Candidate.ExpectedCtcLpa,
+                NoticePeriod = a.Candidate.NoticePeriod,
+                SourceName = a.Candidate.Source.Name,
+                AppliedOn = a.CreatedOn,
+                HireType = a.Requisition.HireType,
+                ClientName = a.Requisition.ClientName,
+                RequisitionLocation = a.Requisition.Location,
+                HasResume = docs.Contains(DocumentTypes.Resume),
+                HasPan = docs.Contains(DocumentTypes.Pan)
+            };
+            dto.Criteria = await CriteriaForAsync(interview.RoundType, a.Requisition.JobDescription?.KeySkills, ct);
+            dto.Scorecards = interview.Scorecards.OrderBy(s => s.RecordedOn).Select(s => new ScorecardDto
+            {
+                InterviewerId = s.InterviewerId,
+                InterviewerName = s.Interviewer.FullName,
+                OverallRating = s.OverallRating,
+                Recommendation = s.Recommendation,
+                Strengths = s.Strengths,
+                Improvements = s.Improvements,
+                Comments = s.Comments,
+                RecordedByName = recorders.GetValueOrDefault(s.RecordedBy, string.Empty),
+                RecordedOn = s.ModifiedOn ?? s.RecordedOn,
+                Ratings = s.Ratings.Select(r => new RatingDto { Criterion = r.Criterion, IsRoleSpecific = r.IsRoleSpecific, Rating = r.Rating }).ToList()
+            }).ToList();
+            dto.Events = interview.Events.OrderByDescending(e => e.CreatedOn).Select(e => new InterviewEventDto
+            {
+                EventType = e.EventType,
+                Details = e.Details,
+                CreatedByName = e.CreatedByUser.FullName,
+                CreatedOn = e.CreatedOn
+            }).ToList();
+            dto.OtherRounds = others.Select(ToListItem).ToList();
+            return dto;
+        }
+
+        private static InterviewListItemDto ToListItem(Interview i)
+        {
+            var dto = new InterviewListItemDto();
+            Fill(dto, i);
+            return dto;
+        }
+
+        private static void Fill(InterviewListItemDto dto, Interview i)
+        {
+            var a = i.Application;
+            dto.InterviewId = i.InterviewId;
+            dto.ApplicationId = i.ApplicationId;
+            dto.CandidateId = a.CandidateId;
+            dto.CandidateName = a.Candidate.FullName;
+            dto.ExperienceYrs = a.Candidate.ExperienceYrs;
+            dto.CurrentCompany = a.Candidate.CurrentCompany;
+            dto.RequisitionId = a.RequisitionId;
+            dto.ReqCode = a.Requisition.ReqCode;
+            dto.Title = a.Requisition.Title;
+            dto.RecruiterUserId = a.Requisition.RecruiterUserId;
+            dto.RecruiterName = a.Requisition.Recruiter.FullName;
+            dto.CandidateStage = a.PipelineStage?.Name;
+            dto.StageId = i.StageId;
+            dto.RoundName = i.Stage.Name;
+            dto.RoundType = i.RoundType;
+            dto.ScheduledAt = i.ScheduledAt;
+            dto.DurationMin = i.DurationMin;
+            dto.Mode = i.Mode;
+            dto.Platform = i.Platform;
+            dto.MeetingLink = i.MeetingLink;
+            dto.Location = i.Location;
+            dto.ContactPhone = i.ContactPhone;
+            dto.Status = i.Status;
+            dto.RescheduleCount = i.RescheduleCount;
+            dto.Outcome = i.Outcome;
+            dto.AverageRating = i.Scorecards.Count == 0 ? null : Math.Round((decimal)i.Scorecards.Average(s => s.OverallRating), 1);
+            dto.CancelReason = i.CancelReason;
+            dto.CancelledOn = i.CancelledOn;
+            dto.Panel = i.PanelMembers.OrderByDescending(p => p.IsLead).ThenBy(p => p.Interviewer?.FullName).Select(p => new PanelMemberDto
+            {
+                InterviewerId = p.InterviewerId,
+                FullName = p.Interviewer?.FullName ?? string.Empty,
+                Title = p.Interviewer?.Title,
+                IsLead = p.IsLead,
+                Submitted = i.Scorecards.Any(s => s.InterviewerId == p.InterviewerId)
+            }).ToList();
+        }
+
+        private async Task<List<CriterionDto>> CriteriaForAsync(string roundType, string? jdKeySkills, CancellationToken ct)
+        {
+            var rows = await _context.EvaluationCriteria.Where(c => c.RoundType == roundType).OrderBy(c => c.SortOrder).ToListAsync(ct);
+            var list = rows.Select(c => new CriterionDto { Name = c.Name, Hint = c.Hint, IsRoleSpecific = c.IsRoleSpecific }).ToList();
+            if (!list.Any(c => c.IsRoleSpecific))
+            {
+                // Technical / Client rounds: the JD's key skills are the role-specific competencies.
+                var skills = (jdKeySkills ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Where(s => s.Length <= 100).Distinct(StringComparer.OrdinalIgnoreCase).Take(4).ToList();
+                if (skills.Count == 0) skills.Add("Role knowledge");
+                list.AddRange(skills.Where(s => !list.Any(c => c.Name.Equals(s, StringComparison.OrdinalIgnoreCase)))
+                    .Select(s => new CriterionDto { Name = s, IsRoleSpecific = true }));
+            }
+            return list;
+        }
+
+        /// <summary>The first round without an active interview, if every earlier round is Completed.</summary>
+        private static byte? NextRound(IEnumerable<Interview> active)
+        {
+            var list = active.ToList();
+            for (var s = InterviewLimits.Round1StageId; s <= InterviewLimits.HrRoundStageId; s++)
+            {
+                var round = list.FirstOrDefault(i => i.StageId == s);
+                if (round is null) return s;
+                if (round.Status != InterviewStatuses.Completed) return null;
+            }
+            return null;
+        }
+
+        private async Task<Dictionary<byte, string>> StageNamesAsync(CancellationToken ct) =>
+            await _context.PipelineStages.ToDictionaryAsync(s => s.StageId, s => s.Name, ct);
+
+        private async Task<string> InterviewerNamesAsync(List<int> ids, CancellationToken ct)
+        {
+            var names = await _context.Interviewers.Where(i => ids.Contains(i.InterviewerId)).ToDictionaryAsync(i => i.InterviewerId, i => i.FullName, ct);
+            return string.Join(", ", ids.Select(id => names.GetValueOrDefault(id, "?")));
+        }
+
+        private void AddEvent(int interviewId, string type, string details, UserDetail me) =>
+            _context.InterviewEvents.Add(new InterviewEvent
+            {
+                InterviewId = interviewId,
+                EventType = type,
+                Details = details.Length > 500 ? details[..500] : details,
+                CreatedBy = me.UserId
+            });
+
+        private void AddStageHistory(int applicationId, string? oldStage, string newStage, UserDetail me) =>
+            _context.StatusHistories.Add(new StatusHistory
+            {
+                ApplicationId = applicationId,
+                FieldName = HistoryFields.Stage,
+                OldValue = oldStage,
+                NewValue = newStage,
+                ActionDate = AppClock.Today.ToDateTime(TimeOnly.MinValue),
+                ChangedBy = me.UserId
+            });
+
+        private static DateTime Minute(DateTime at) => new(at.Year, at.Month, at.Day, at.Hour, at.Minute, 0, DateTimeKind.Unspecified);
+
+        private static string Format(DateTime at) => at.ToString("dd MMM yyyy, HH:mm");
+
+        private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+    }
+}

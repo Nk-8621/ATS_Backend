@@ -20,6 +20,10 @@ namespace Ats.Api.Logic.Extensions
             services.AddSingleton<IFileStorageService, LocalFileStorageService>();
             services.AddScoped<IScrenningCalling, ScreeningCallingService>();
             services.AddScoped<IAtsScoreService, AtsScoreService>();
+            services.AddScoped<IInterviewService, InterviewService>();
+            services.AddScoped<ICandidateService, CandidateService>();
+            services.AddScoped<IKpiService, KpiService>();
+            services.AddScoped<IReportService, ReportService>();
             services.Configure<AtsScoringOptions>(configuration.GetSection(AtsScoringOptions.SectionName));
 
             return services;

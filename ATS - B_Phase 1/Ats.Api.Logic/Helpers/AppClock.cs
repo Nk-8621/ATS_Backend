@@ -13,6 +13,9 @@ namespace Ats.Api.Logic.Helpers
         /// <summary>Current India time (interview times are stored as India local time).</summary>
         public static DateTime Now => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, India);
 
+        /// <summary>A stored UTC time (database default SYSUTCDATETIME or DateTime.UtcNow) as India time.</summary>
+        public static DateTime FromUtc(DateTime utc) => TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), India);
+
         private static TimeZoneInfo FindIndiaTimeZone()
         {
             foreach (var id in new[] { "India Standard Time", "Asia/Kolkata" })

@@ -110,5 +110,41 @@ namespace Ats.Api.Controllers
                 return _log.CreateHttpException("Error in AssignRecruiter API", ex);
             }
         }
+    
+
+        /// <summary>Edits the role name, location and openings (not when Closed).</summary>
+        [HttpPut("{requisitionId:int}")]
+        [ProducesResponseType(typeof(RequisitionDto), StatusCodes.Status200OK)]
+        [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
+        [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
+        public async Task<IActionResult> UpdateRequisition(int requisitionId, [FromBody] UpdateRequisitionRequest? request, CancellationToken ct)
+        {
+            try
+            {
+                var result = await _requisitionService.UpdateRequisitionAsync(requisitionId, request, ct);
+                return Ok(result);
+            }
+            catch (Exception ex)
+            {
+                return _log.CreateHttpException("Error in UpdateRequisition API", ex);
+            }
+        }
+
+        /// <summary>Activity timeline: requisition, JD and profile changes, newest first.</summary>
+        [HttpGet("{requisitionId:int}/timeline")]
+        [ProducesResponseType(typeof(List<TimelineItemDto>), StatusCodes.Status200OK)]
+        [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
+        public async Task<IActionResult> GetTimeline(int requisitionId, CancellationToken ct)
+        {
+            try
+            {
+                var result = await _requisitionService.GetTimelineAsync(requisitionId, ct);
+                return Ok(result);
+            }
+            catch (Exception ex)
+            {
+                return _log.CreateHttpException("Error in GetRequisitionTimeline API", ex);
+            }
+        }
     }
 }

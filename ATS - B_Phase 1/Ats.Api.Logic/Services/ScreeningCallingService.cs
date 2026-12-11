@@ -1,4 +1,5 @@
-﻿using Ats.Api.Logic.Abstractions;
+﻿using Ats.Api.Logic.Common.Constants;
+using Ats.Api.Logic.Abstractions;
 using Ats.Api.Logic.CustomExceptions;
 using Ats.Api.Logic.DTO;
 using Ats.Api.Logic.Helpers;
@@ -59,6 +60,7 @@ namespace Ats.Api.Logic.Services
                     RecruiterName = a.Requisition.Recruiter.FullName,
                     CallStatus = a.CallStatus.Name,
                     ScreeningStatus = a.ScreeningStatus.Name,
+                    CallbackAt = a.CallbackAt,
                     Remark = _context.ApplicationRemarks
                         .Where(r => r.ApplicationId == a.ApplicationId)
                         .OrderByDescending(r => r.CreatedOn)
@@ -116,7 +118,8 @@ namespace Ats.Api.Logic.Services
             }
             else if (request.ScreeningStatusId == 3)
             {
-                newStageId = null;
+                // Rejected at screening goes with the Rejected stage (CK_Applications_StageByScreening).
+                newStageId = PipelineIds.StageRejected;
             }
             else
             {
@@ -157,6 +160,7 @@ namespace Ats.Api.Logic.Services
             }
 
             var now = DateTime.Now;
+            var utcNow = DateTime.UtcNow; // stored times are UTC, like the database defaults
 
             await using var transaction =
                 await _context.Database.BeginTransactionAsync(ct);
@@ -171,7 +175,7 @@ namespace Ats.Api.Logic.Services
                     NewValue = newCallStatus.Name,
                     ActionDate = now.Date,
                     ChangedBy = me.UserId,
-                    ChangedOn = now
+                    ChangedOn = utcNow
                 });
 
                 application.CallStatusId = request.CallStatusId;
@@ -181,6 +185,9 @@ namespace Ats.Api.Logic.Services
                     application.CallDate = DateOnly.FromDateTime(now);
                 }
             }
+            // The stage follows the screening decision only when the decision changes, so logging a call for a
+            // candidate already in the interview pipeline does not send them back to Shortlisted.
+            var screeningChanged = application.ScreeningStatusId != request.ScreeningStatusId;
             if (application.ScreeningStatusId != request.ScreeningStatusId)
             {
                 _context.StatusHistories.Add(new StatusHistory
@@ -191,13 +198,13 @@ namespace Ats.Api.Logic.Services
                     NewValue = newScreeningStatus.Name,
                     ActionDate = now.Date,
                     ChangedBy = me.UserId,
-                    ChangedOn = now
+                    ChangedOn = utcNow
                 });
 
                 application.ScreeningStatusId = request.ScreeningStatusId;
             }
 
-            if (application.StageId != newStageId)
+            if (screeningChanged && application.StageId != newStageId)
             {
                 _context.StatusHistories.Add(new StatusHistory
                 {
@@ -207,7 +214,7 @@ namespace Ats.Api.Logic.Services
                     NewValue = newStage?.Name ?? "None",
                     ActionDate = now.Date,
                     ChangedBy = me.UserId,
-                    ChangedOn = now
+                    ChangedOn = utcNow
                 });
 
                 application.StageId = newStageId;
@@ -228,12 +235,17 @@ namespace Ats.Api.Logic.Services
                     ApplicationId = application.ApplicationId,
                     RemarkText = request.Remark.Trim(),
                     CreatedBy = me.UserId,
-                    CreatedOn = now
+                    CreatedOn = utcNow
                 });
             }
 
+            // Call back (CallStatusId 4) keeps the requested callback time; any other call status clears it.
+            if (request.CallStatusId == 4 && request.CallbackAt is not null && request.CallbackAt <= now)
+                throw new ArgumentException("Choose a callback time in the future.");
+            application.CallbackAt = request.CallStatusId == 4 ? request.CallbackAt : null;
+
             application.ModifiedBy = me.UserId;
-            application.ModifiedOn = now;
+            application.ModifiedOn = utcNow;
             await _context.SaveChangesAsync(ct);
 
             await transaction.CommitAsync(ct);

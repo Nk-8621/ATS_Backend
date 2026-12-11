@@ -312,6 +312,15 @@ namespace Ats.Api.Logic.Services
             var qualification = Clean(request.Qualification);
             if (qualification?.Length > ProfileLimits.Qualification) errors.Add("qualification", $"Keep the qualification under {ProfileLimits.Qualification} characters.");
 
+            var company = Clean(request.CurrentCompany);
+            if (company?.Length > ProfileLimits.Company) errors.Add("currentCompany", $"Keep the company under {ProfileLimits.Company} characters.");
+
+            decimal? expectedCtc = request.ExpectedCtcLpa is null ? null : Math.Round(request.ExpectedCtcLpa.Value, 2, MidpointRounding.AwayFromZero);
+            if (expectedCtc is not null && (expectedCtc <= 0 || expectedCtc > ProfileLimits.CtcMax)) errors.Add("expectedCtcLpa", $"Expected CTC must be more than 0 and up to {ProfileLimits.CtcMax} LPA.");
+
+            var notice = Clean(request.NoticePeriod);
+            if (notice?.Length > ProfileLimits.NoticePeriod) errors.Add("noticePeriod", $"Keep the notice period under {ProfileLimits.NoticePeriod} characters.");
+
             var sourceId = request.SourceId ?? ApplicationDefaults.SourceManualUpload;
             if (sourceId is < 1 or > byte.MaxValue || !await _context.CandidateSources.AnyAsync(s => s.SourceId == (byte)sourceId, ct))
             {
@@ -335,7 +344,7 @@ namespace Ats.Api.Logic.Services
                 throw new ValidationFailedException(fieldErrors, message);
             }
 
-            return new ProfileValues(fullName!, mobile!, email!, experience!.Value, location, qualification, ctc, (byte)sourceId);
+            return new ProfileValues(fullName!, mobile!, email!, experience!.Value, location, qualification, ctc, (byte)sourceId, company, expectedCtc, notice);
         }
 
         /// <summary>Saves, turning a unique-key clash (two people saving the same mobile at once) into the duplicate message.</summary>
@@ -390,7 +399,8 @@ namespace Ats.Api.Logic.Services
 
         private sealed record ProfileValues(
             string FullName, string Mobile, string Email, decimal ExperienceYrs,
-            string? Location, string? Qualification, decimal? CtcLpa, byte SourceId)
+            string? Location, string? Qualification, decimal? CtcLpa, byte SourceId,
+            string? CurrentCompany, decimal? ExpectedCtcLpa, string? NoticePeriod)
         {
             public void ApplyTo(Candidate c)
             {
@@ -402,6 +412,9 @@ namespace Ats.Api.Logic.Services
                 c.Qualification = Qualification;
                 c.CtcLpa = CtcLpa;
                 c.SourceId = SourceId;
+                c.CurrentCompany = CurrentCompany;
+                c.ExpectedCtcLpa = ExpectedCtcLpa;
+                c.NoticePeriod = NoticePeriod;
             }
         }
     }

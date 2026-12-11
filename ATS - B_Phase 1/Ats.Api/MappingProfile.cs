@@ -14,14 +14,27 @@ namespace Ats.Api
             CreateMap<Requisition, RequisitionDto>()
                 .ForMember(d => d.RecruiterName, o => o.MapFrom(s => s.Recruiter != null ? s.Recruiter.FullName : string.Empty))
                 // Stored in UTC; marking it UTC makes the JSON end with 'Z' so the browser shows local time.
-                .ForMember(d => d.CreatedOn, o => o.MapFrom(s => DateTime.SpecifyKind(s.CreatedOn, DateTimeKind.Utc)));
+                .ForMember(d => d.CreatedOn, o => o.MapFrom(s => DateTime.SpecifyKind(s.CreatedOn, DateTimeKind.Utc)))
+                // Worked out by RequisitionService from the applications and the JD
+                .ForMember(d => d.HasJd, o => o.Ignore())
+                .ForMember(d => d.Profiles, o => o.Ignore())
+                .ForMember(d => d.InInterview, o => o.Ignore())
+                .ForMember(d => d.Offers, o => o.Ignore())
+                .ForMember(d => d.Filled, o => o.Ignore());
 
             // Job Descriptions (JD fields are null when the requisition has no JD yet)
             CreateMap<Requisition, JdListItemDto>()
                 .ForMember(d => d.RecruiterName, o => o.MapFrom(s => s.Recruiter != null ? s.Recruiter.FullName : string.Empty))
                 .ForMember(d => d.HasJd, o => o.MapFrom(s => s.JobDescription != null))
                 .ForMember(d => d.JdFileName, o => o.MapFrom(s =>
-                    s.JobDescription != null && s.JobDescription.JdDocument != null ? s.JobDescription.JdDocument.OriginalFileName : null));
+                    s.JobDescription != null && s.JobDescription.JdDocument != null ? s.JobDescription.JdDocument.OriginalFileName : null))
+                .ForMember(d => d.FilledFields, o => o.MapFrom(s => s.JobDescription == null ? 0 :
+                    (string.IsNullOrWhiteSpace(s.JobDescription.ExperienceRequired) ? 0 : 1) +
+                    (string.IsNullOrWhiteSpace(s.JobDescription.Qualification) ? 0 : 1) +
+                    (string.IsNullOrWhiteSpace(s.JobDescription.BudgetRange) ? 0 : 1) +
+                    (string.IsNullOrWhiteSpace(s.JobDescription.NoticePeriod) ? 0 : 1) +
+                    (string.IsNullOrWhiteSpace(s.JobDescription.KeySkills) ? 0 : 1) +
+                    (string.IsNullOrWhiteSpace(s.JobDescription.Responsibilities) ? 0 : 1)));
 
             CreateMap<Requisition, JobDescriptionDto>()
                 .ForMember(d => d.ExperienceRequired, o => o.MapFrom(s => s.JobDescription != null ? s.JobDescription.ExperienceRequired : null))
@@ -44,6 +57,9 @@ namespace Ats.Api
                 .ForMember(d => d.Location, o => o.MapFrom(s => s.Candidate.Location))
                 .ForMember(d => d.Qualification, o => o.MapFrom(s => s.Candidate.Qualification))
                 .ForMember(d => d.CtcLpa, o => o.MapFrom(s => s.Candidate.CtcLpa))
+                .ForMember(d => d.CurrentCompany, o => o.MapFrom(s => s.Candidate.CurrentCompany))
+                .ForMember(d => d.ExpectedCtcLpa, o => o.MapFrom(s => s.Candidate.ExpectedCtcLpa))
+                .ForMember(d => d.NoticePeriod, o => o.MapFrom(s => s.Candidate.NoticePeriod))
                 .ForMember(d => d.SourceId, o => o.MapFrom(s => (int)s.Candidate.SourceId))
                 .ForMember(d => d.SourceName, o => o.MapFrom(s => s.Candidate.Source != null ? s.Candidate.Source.Name : string.Empty))
                 .ForMember(d => d.Resume, o => o.Ignore())

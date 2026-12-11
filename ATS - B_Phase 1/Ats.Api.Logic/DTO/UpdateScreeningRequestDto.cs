@@ -20,5 +20,8 @@ namespace Ats.Api.Logic.DTO
 
         [StringLength(1000)]
         public string? Remark { get; set; }
+
+        /// <summary>When to call back (India time). Used only with the "Call back" call status; cleared otherwise.</summary>
+        public DateTime? CallbackAt { get; set; }
     }
 }
