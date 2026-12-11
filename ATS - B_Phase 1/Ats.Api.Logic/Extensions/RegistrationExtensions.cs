@@ -22,6 +22,8 @@ namespace Ats.Api.Logic.Extensions
             services.AddScoped<IAtsScoreService, AtsScoreService>();
             services.Configure<AtsScoringOptions>(configuration.GetSection(AtsScoringOptions.SectionName));
 
+            services.AddScoped<IStatusTracker, StatusTrackerService>();
+
             return services;
         }
     }

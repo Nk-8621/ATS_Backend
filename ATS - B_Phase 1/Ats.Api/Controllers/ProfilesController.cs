@@ -5,6 +5,7 @@ using Ats.Api.Logic.Extensions;
 using Ats.Api.Logic.Requests;
 using Ats.Api.Logic.Responses;
 using Microsoft.AspNetCore.Mvc;
+using System.Runtime.InteropServices;
 
 namespace Ats.Api.Controllers
 {
@@ -17,26 +18,40 @@ namespace Ats.Api.Controllers
 
         private readonly ILogger<ProfilesController> _log;
         private readonly IProfileService _profileService;
+        private readonly IStatusTracker _statusTracker;
 
-        public ProfilesController(ILogger<ProfilesController> logger, IProfileService profileService)
+        public ProfilesController(ILogger<ProfilesController> logger, IProfileService profileService,IStatusTracker statusTracker)
         {
             _log = logger;
             _profileService = profileService;
+            _statusTracker = statusTracker;
         }
 
         /// <summary>Profiles on a requisition, newest first, with their resume and PAN file names.</summary>
         [HttpGet("api/requisitions/{requisitionId:int}/profiles")]
-        [ProducesResponseType(typeof(List<ProfileDto>), StatusCodes.Status200OK)]
+        [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
-        public async Task<IActionResult> GetProfiles(int requisitionId, CancellationToken ct)
+        public async Task<IActionResult> GetProfiles(  int requisitionId, CancellationToken ct)
         {
             try
             {
-                return Ok(await _profileService.GetProfilesAsync(requisitionId, ct));
+                
+                var profiles = await _profileService.GetProfilesAsync(requisitionId, ct);
+
+                var statusTracker = await _statusTracker .GetStatusProfile(requisitionId, ct);
+
+               
+                return Ok(new
+                {
+                    RequisitionId = requisitionId,
+                    Profiles = profiles,
+                    StatusTracker = statusTracker
+                });
             }
             catch (Exception ex)
             {
-                return _log.CreateHttpException("Error in GetProfiles API", ex);
+                return _log.CreateHttpException(
+                    "Error in GetProfiles API", ex);
             }
         }
 
@@ -54,6 +69,7 @@ namespace Ats.Api.Controllers
                 return _log.CreateHttpException("Error in GetCandidateSources API", ex);
             }
         }
+        
 
         /// <summary>Adds a new candidate profile to the requisition. A mobile or email that already exists is blocked.</summary>
         [HttpPost("api/requisitions/{requisitionId:int}/profiles")]
