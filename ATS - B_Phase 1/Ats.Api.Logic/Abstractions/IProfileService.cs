@@ -12,5 +12,7 @@ namespace Ats.Api.Logic.Abstractions
         Task<ProfileDto> UpdateProfileAsync(int requisitionId, int candidateId, SaveProfileRequest? request, CancellationToken ct);
         Task<DocumentDto> UploadResumeAsync(int requisitionId, int candidateId, IFormFile? file, CancellationToken ct);
         Task<DocumentDto> UploadPanAsync(int requisitionId, int candidateId, IFormFile? file, CancellationToken ct);
+        Task<StoredFileDto> GetResumeFileAsync(int requisitionId, int candidateId, CancellationToken ct);
+        Task<StoredFileDto> GetPanFileAsync(int requisitionId, int candidateId, CancellationToken ct);
     }
 }

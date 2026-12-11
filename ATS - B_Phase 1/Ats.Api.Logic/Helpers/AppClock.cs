@@ -10,6 +10,9 @@ namespace Ats.Api.Logic.Helpers
 
         public static DateOnly Today => DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, India));
 
+        /// <summary>Current India time (interview times are stored as India local time).</summary>
+        public static DateTime Now => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, India);
+
         private static TimeZoneInfo FindIndiaTimeZone()
         {
             foreach (var id in new[] { "India Standard Time", "Asia/Kolkata" })

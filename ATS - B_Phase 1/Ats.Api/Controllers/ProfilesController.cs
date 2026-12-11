@@ -5,6 +5,7 @@ using Ats.Api.Logic.Extensions;
 using Ats.Api.Logic.Requests;
 using Ats.Api.Logic.Responses;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Net.Http.Headers;
 
 namespace Ats.Api.Controllers
 {
@@ -90,6 +91,38 @@ namespace Ats.Api.Controllers
             }
         }
 
+        /// <summary>The attached resume, sent inline so the browser can show it.</summary>
+        [HttpGet("api/requisitions/{requisitionId:int}/profiles/{candidateId:int}/resume")]
+        [ProducesResponseType(StatusCodes.Status200OK)]
+        [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
+        public async Task<IActionResult> GetResume(int requisitionId, int candidateId, CancellationToken ct)
+        {
+            try
+            {
+                return Inline(await _profileService.GetResumeFileAsync(requisitionId, candidateId, ct));
+            }
+            catch (Exception ex)
+            {
+                return _log.CreateHttpException("Error in GetResume API", ex);
+            }
+        }
+
+        /// <summary>The attached PAN copy, sent inline so the browser can show it.</summary>
+        [HttpGet("api/requisitions/{requisitionId:int}/profiles/{candidateId:int}/pan")]
+        [ProducesResponseType(StatusCodes.Status200OK)]
+        [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
+        public async Task<IActionResult> GetPan(int requisitionId, int candidateId, CancellationToken ct)
+        {
+            try
+            {
+                return Inline(await _profileService.GetPanFileAsync(requisitionId, candidateId, ct));
+            }
+            catch (Exception ex)
+            {
+                return _log.CreateHttpException("Error in GetPan API", ex);
+            }
+        }
+
         /// <summary>Attaches the resume (PDF, DOC or DOCX, up to 500 KB; form field "file"). Replaces any earlier resume.</summary>
         [HttpPost("api/requisitions/{requisitionId:int}/profiles/{candidateId:int}/resume")]
         [Consumes("multipart/form-data")]
@@ -128,6 +161,16 @@ namespace Ats.Api.Controllers
             {
                 return _log.CreateHttpException("Error in UploadPan API", ex);
             }
+        }
+
+        /// <summary>Sends a stored file with "inline" so PDFs and images open in the browser; keeps the original file name.</summary>
+        private IActionResult Inline(StoredFileDto file)
+        {
+            var disposition = new ContentDispositionHeaderValue("inline");
+            disposition.SetHttpFileName(file.FileName);
+            Response.Headers[HeaderNames.ContentDisposition] = disposition.ToString();
+            Response.Headers[HeaderNames.XContentTypeOptions] = "nosniff";
+            return PhysicalFile(file.FullPath, file.ContentType);
         }
     }
 }

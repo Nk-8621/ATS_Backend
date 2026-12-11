@@ -83,6 +83,7 @@ namespace Ats.Api.Logic.Services
             var applications = await _context.CandidateApplications
                 .AsTracking()
                 .Include(a => a.PipelineStage)
+                .Include(a => a.Candidate)
                 .Where(a => ids.Contains(a.ApplicationId) && a.IsActive && a.ScreeningStatusId == PipelineIds.ScreeningShortlisted
                          && !a.Requisition.IsDeleted
                          && (me.IsHrManager || a.Requisition.RecruiterUserId == me.UserId))
@@ -90,6 +91,23 @@ namespace Ats.Api.Logic.Services
             if (applications.Count != ids.Count)
             {
                 throw new DataNotFoundException("One or more selected candidates were not found in your pipeline. Refresh and try again.");
+            }
+
+            // Forward only: a recruiter cannot move a candidate back to an earlier stage (or out of Rejected).
+            // The HR Manager can, to correct mistakes. Nothing is changed if any selected candidate would go back.
+            if (!me.IsHrManager)
+            {
+                var backwards = applications
+                    .Where(a => a.PipelineStage is not null && stage!.SortOrder < a.PipelineStage.SortOrder)
+                    .Select(a => $"{a.Candidate.FullName} ({a.PipelineStage!.Name})")
+                    .ToList();
+                if (backwards.Count > 0)
+                {
+                    var moveBack = new ValidationErrors();
+                    moveBack.Add("stageId",
+                        $"Only the HR Manager can move a candidate back to an earlier stage. Not moved to {stage!.Name}: {string.Join(", ", backwards)}.");
+                    moveBack.ThrowIfAny();
+                }
             }
 
             var today = AppClock.Today;
@@ -151,6 +169,16 @@ namespace Ats.Api.Logic.Services
             var feedback = request?.Feedback?.Trim();
             if (string.IsNullOrEmpty(feedback)) feedback = null;
             if (feedback?.Length > PipelineLimits.Feedback) errors.Add("feedback", $"Keep the feedback under {PipelineLimits.Feedback} characters.");
+
+            // Stored as India local time to the minute (same as the sample data).
+            var at = request?.ScheduledAt;
+            DateTime? scheduledAt = at is null ? null : new DateTime(at.Value.Year, at.Value.Month, at.Value.Day, at.Value.Hour, at.Value.Minute, 0, DateTimeKind.Unspecified);
+
+            // Feedback only after the interview has happened (no ✔ for an interview still to come).
+            if (feedback is not null && scheduledAt > AppClock.Now)
+            {
+                errors.Add("feedback", "Feedback can be added only after the interview time. Clear the feedback or correct the date.");
+            }
             errors.ThrowIfAny();
 
             var exists = await PipelineQuery(me).AnyAsync(a => a.ApplicationId == applicationId, ct);
@@ -158,10 +186,6 @@ namespace Ats.Api.Logic.Services
             {
                 throw new DataNotFoundException("The candidate was not found in your pipeline.");
             }
-
-            // Stored as India local time to the minute (same as the sample data).
-            var at = request!.ScheduledAt!.Value;
-            var scheduledAt = new DateTime(at.Year, at.Month, at.Day, at.Hour, at.Minute, 0, DateTimeKind.Unspecified);
 
             var interview = await _context.Interviews
                 .AsTracking()
@@ -172,14 +196,14 @@ namespace Ats.Api.Logic.Services
                 {
                     ApplicationId = applicationId,
                     StageId = (byte)stageId,
-                    ScheduledAt = scheduledAt,
+                    ScheduledAt = scheduledAt!.Value,
                     Feedback = feedback,
                     CreatedBy = me.UserId
                 });
             }
             else
             {
-                interview.ScheduledAt = scheduledAt;
+                interview.ScheduledAt = scheduledAt!.Value;
                 interview.Feedback = feedback;
                 interview.ModifiedBy = me.UserId;
                 interview.ModifiedOn = DateTime.UtcNow;

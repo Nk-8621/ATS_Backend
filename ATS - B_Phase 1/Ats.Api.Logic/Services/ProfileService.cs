@@ -135,7 +135,38 @@ namespace Ats.Api.Logic.Services
         public Task<DocumentDto> UploadPanAsync(int requisitionId, int candidateId, IFormFile? file, CancellationToken ct) =>
             UploadCandidateFileAsync(requisitionId, candidateId, file, DocumentTypes.Pan, FileRules.PanContentTypes, "pan", ct);
 
+        public Task<StoredFileDto> GetResumeFileAsync(int requisitionId, int candidateId, CancellationToken ct) =>
+            GetCandidateFileAsync(requisitionId, candidateId, DocumentTypes.Resume, "resume", ct);
+
+        public Task<StoredFileDto> GetPanFileAsync(int requisitionId, int candidateId, CancellationToken ct) =>
+            GetCandidateFileAsync(requisitionId, candidateId, DocumentTypes.Pan, "PAN copy", ct);
+
         // ------------------------------------------------------------------ helpers
+
+        /// <summary>Current (not replaced) file of a candidate on a requisition the user can see.</summary>
+        private async Task<StoredFileDto> GetCandidateFileAsync(int requisitionId, int candidateId, string docType, string what, CancellationToken ct)
+        {
+            var me = CurrentUserContextHelper.GetRequiredUser();
+            await GetVisibleRequisitionAsync(me, requisitionId, ct);
+            await EnsureProfileOnRequisitionAsync(requisitionId, candidateId, ct);
+
+            var document = await _context.Documents
+                .Where(d => d.OwnerType == DocumentOwnerTypes.Candidate && d.OwnerId == candidateId
+                         && d.DocType == docType && !d.IsDeleted)
+                .OrderByDescending(d => d.DocumentId)
+                .FirstOrDefaultAsync(ct)
+                ?? throw new DataNotFoundException($"No {what} is attached to this profile.");
+
+            var path = _fileStorage.GetFullPath(docType, document.StoredFileName);
+            if (!File.Exists(path))
+            {
+                _log.LogWarning("{DocType} file {StoredFileName} for candidate {CandidateId} is missing from storage", docType, document.StoredFileName, candidateId);
+                throw new DataNotFoundException($"The {what} file could not be found on the server.");
+            }
+
+            return new StoredFileDto { FullPath = path, ContentType = document.ContentType, FileName = document.OriginalFileName };
+        }
+
 
         private async Task<DocumentDto> UploadCandidateFileAsync(
             int requisitionId, int candidateId, IFormFile? file, string docType,
