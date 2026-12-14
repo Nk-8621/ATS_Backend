@@ -58,7 +58,7 @@ namespace Ats.Api.Logic.Services
         public async Task<List<PipelineStageDto>> GetStagesAsync(CancellationToken ct)
         {
             CurrentUserContextHelper.GetRequiredUser();
-            var stages = await _context.PipelineStages.OrderBy(s => s.SortOrder).ToListAsync(ct);
+            var stages = await _context.PipelineStages.OrderBy(s => s.SortOrder).ThenBy(s => s.StageId).ToListAsync(ct);
             return _mapper.Map<List<PipelineStageDto>>(stages);
         }
 
@@ -101,6 +101,18 @@ namespace Ats.Api.Logic.Services
                     .Where(a => a.PipelineStage is not null && stage!.SortOrder < a.PipelineStage.SortOrder)
                     .Select(a => $"{a.Candidate.FullName} ({a.PipelineStage!.Name})")
                     .ToList();
+                // Paired stages (Interview Scheduled / Client Submitted, Round 1 / Client Round 1, Round 2 / Client Round 2):
+                // once a candidate is at one of them, only the HR Manager can switch to the other.
+                var switched = applications
+                    .Where(a => a.StageId is byte current && PipelineIds.Sibling(current) == stage!.StageId)
+                    .Select(a => $"{a.Candidate.FullName} ({a.PipelineStage!.Name})")
+                    .ToList();
+                if (switched.Count > 0)
+                {
+                    var switchErr = new ValidationErrors();
+                    switchErr.Add("stageId", $"Only the HR Manager can switch a candidate between paired stages. Not moved to {stage!.Name}: {string.Join(", ", switched)}.");
+                    switchErr.ThrowIfAny();
+                }
                 if (backwards.Count > 0)
                 {
                     var moveBack = new ValidationErrors();
@@ -161,7 +173,7 @@ namespace Ats.Api.Logic.Services
             var me = CurrentUserContextHelper.GetRequiredUser();
             if (stageId is < 0 or > byte.MaxValue || !PipelineIds.InterviewRounds.Contains((byte)stageId))
             {
-                throw new DataNotFoundException("Interview details are kept only for Round 1, Round 2 and HR Round.");
+                throw new DataNotFoundException("Interview details are kept only for interview rounds (Round 1, Client Round 1, Round 2, Client Round 2, HR Round).");
             }
 
             var errors = new ValidationErrors();

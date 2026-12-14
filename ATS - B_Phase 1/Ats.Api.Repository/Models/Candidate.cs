@@ -49,6 +49,26 @@ public partial class Candidate
     [StringLength(30)]
     public string? NoticePeriod { get; set; }
 
+    /// <summary>Years in the required skill; not above ExperienceYrs (11_candidate_more_fields.sql).</summary>
+    [Column(TypeName = "decimal(4, 1)")]
+    public decimal? RelevantExperienceYrs { get; set; }
+
+    [StringLength(300)]
+    public string? PrimarySkills { get; set; }
+
+    [StringLength(300)]
+    public string? SecondarySkills { get; set; }
+
+    [StringLength(100)]
+    public string? PreferredLocation { get; set; }
+
+    /// <summary>Second 10-digit mobile (CK_Candidates_AltMobile).</summary>
+    [StringLength(10)]
+    [Unicode(false)]
+    public string? AlternateMobile { get; set; }
+
+    public short? YearOfPassing { get; set; }
+
     public int CreatedBy { get; set; }
 
     public DateTime CreatedOn { get; set; }

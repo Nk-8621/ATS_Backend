@@ -125,7 +125,7 @@ namespace Ats.Api.Logic.Services
             var interviews = await _context.Interviews.IgnoreQueryFilters()
                 .Where(i => i.ScheduledAt >= startAt && i.ScheduledAt < endAt && i.Application.IsActive && !i.Application.Requisition.IsDeleted
                          && (owner == null || i.Application.Requisition.RecruiterUserId == owner))
-                .Select(i => new { i.StageId, Round = i.Stage.Name, i.Status, i.Outcome })
+                .Select(i => new { i.StageId, Round = i.Stage.Name, StageOrder = i.Stage.SortOrder, i.Status, i.Outcome })
                 .ToListAsync(ct);
 
             return new ReportDto
@@ -160,7 +160,7 @@ namespace Ats.Api.Logic.Services
                         AgeDays = (r.EndDate ?? AppClock.Today).DayNumber - r.StartDate.DayNumber
                     };
                 }).ToList(),
-                Interviews = interviews.GroupBy(i => new { i.StageId, i.Round }).OrderBy(g => g.Key.StageId).Select(g => new InterviewReportRowDto
+                Interviews = interviews.GroupBy(i => new { i.StageId, i.Round, i.StageOrder }).OrderBy(g => g.Key.StageOrder).ThenBy(g => g.Key.StageId).Select(g => new InterviewReportRowDto
                 {
                     RoundName = g.Key.Round,
                     Scheduled = g.Count(),
@@ -221,7 +221,7 @@ namespace Ats.Api.Logic.Services
                     OpenRequisitions = g.Count(r => r.Status != RequisitionStatus.Closed),
                     Profiles = mine.Count,
                     Shortlisted = mine.Count(a => a.ScreeningStatusId == PipelineIds.ScreeningShortlisted),
-                    Interviewing = mine.Count(a => a.StageId is >= 3 and <= 6),
+                    Interviewing = mine.Count(a => PipelineIds.IsInInterview(a.StageId)),
                     Offered = mine.Count(a => a.StageId == PipelineIds.StageOffered),
                     Joined = mine.Count(a => a.StageId == PipelineIds.StageJoined)
                 };

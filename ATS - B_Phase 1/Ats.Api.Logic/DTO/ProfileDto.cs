@@ -16,6 +16,12 @@ namespace Ats.Api.Logic.DTO
         public string? CurrentCompany { get; set; }
         public decimal? ExpectedCtcLpa { get; set; }
         public string? NoticePeriod { get; set; }
+        public decimal? RelevantExperienceYrs { get; set; }
+        public string? PrimarySkills { get; set; }
+        public string? SecondarySkills { get; set; }
+        public string? PreferredLocation { get; set; }
+        public string? AlternateMobile { get; set; }
+        public int? YearOfPassing { get; set; }
         public int SourceId { get; set; }
         public string SourceName { get; set; } = string.Empty;
         public DocumentDto? Resume { get; set; }

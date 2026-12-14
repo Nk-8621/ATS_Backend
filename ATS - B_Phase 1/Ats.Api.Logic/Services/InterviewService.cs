@@ -67,7 +67,8 @@ namespace Ats.Api.Logic.Services
                 .Include(a => a.PipelineStage)
                 .Include(a => a.Interviews)
                 .Where(a => a.IsActive && a.ScreeningStatusId == PipelineIds.ScreeningShortlisted
-                         && a.StageId != null && a.StageId <= InterviewLimits.HrRoundStageId
+                         && a.StageId != null
+                         && (a.StageId <= PipelineIds.StageHrRound || (a.StageId >= PipelineIds.FirstClientStage && a.StageId <= PipelineIds.LastClientStage))
                          && a.Requisition.Status != RequisitionStatus.Closed && !a.Requisition.IsDeleted
                          && (me.IsHrManager || a.Requisition.RecruiterUserId == me.UserId))
                 .OrderBy(a => a.Candidate.FullName)
@@ -77,9 +78,10 @@ namespace Ats.Api.Logic.Services
             var result = new List<SchedulableCandidateDto>();
             foreach (var a in applications)
             {
-                var next = NextRound(a.Interviews);
-                if (next is null) continue;
-                var last = a.Interviews.Where(i => i.StageId < next).OrderByDescending(i => i.StageId).FirstOrDefault();
+                var level = NextLevel(a.Interviews);
+                if (level is null) continue;
+                var next = DefaultRound(level.Value, a);
+                var last = a.Interviews.Where(i => PipelineIds.RoundLevel(i.StageId) < level).OrderByDescending(i => PipelineIds.RoundLevel(i.StageId)).FirstOrDefault();
                 result.Add(new SchedulableCandidateDto
                 {
                     ApplicationId = a.ApplicationId,
@@ -91,8 +93,9 @@ namespace Ats.Api.Logic.Services
                     Title = a.Requisition.Title,
                     ClientName = a.Requisition.ClientName,
                     StageName = a.PipelineStage?.Name ?? string.Empty,
-                    NextStageId = next.Value,
-                    NextRoundName = stages[next.Value],
+                    NextStageId = next,
+                    NextStageIds = PipelineIds.RoundsAtLevel(level.Value).Select(r => (int)r).ToList(),
+                    NextRoundName = stages[next],
                     LastRoundSummary = last is null ? null : $"{stages[last.StageId]} · {last.Outcome}",
                     Mobile = a.Candidate.Mobile
                 });
@@ -192,22 +195,30 @@ namespace Ats.Api.Logic.Services
             if (application is null) errors.Add("applicationId", "Choose the candidate.");
             else
             {
-                if (application.ScreeningStatusId != PipelineIds.ScreeningShortlisted || application.StageId is null || application.StageId > InterviewLimits.HrRoundStageId)
+                if (application.ScreeningStatusId != PipelineIds.ScreeningShortlisted || !PipelineIds.IsInterviewPhase(application.StageId))
                     errors.Add("applicationId", "Only shortlisted candidates who are still in the interview stages can be scheduled.");
                 if (application.Requisition.Status == RequisitionStatus.Closed)
                     errors.Add("applicationId", "The requisition is closed.");
 
                 var stageId = request.StageId;
-                if (stageId is null || stageId < InterviewLimits.Round1StageId || stageId > InterviewLimits.HrRoundStageId)
-                    errors.Add("stageId", "Choose the round: Round 1, Round 2 or HR Round.");
+                var level = stageId is >= 0 and <= byte.MaxValue ? PipelineIds.RoundLevel((byte)stageId.Value) : 0;
+                if (level == 0)
+                    errors.Add("stageId", "Choose the round: Round 1, Client Round 1, Round 2, Client Round 2 or HR Round.");
                 else
                 {
-                    if (application.Interviews.Any(i => i.StageId == stageId))
-                        errors.Add("stageId", "This round is already scheduled. Reschedule it instead.");
-                    var earlier = application.Interviews.Where(i => i.StageId < stageId).ToList();
-                    for (var s = InterviewLimits.Round1StageId; s < stageId; s++)
+                    var round = (byte)stageId!.Value;
+                    var stages = await StageNamesAsync(ct);
+                    // Each interview step has one round: Round 1 or Client Round 1, Round 2 or Client Round 2, HR Round.
+                    var taken = application.Interviews.FirstOrDefault(i => PipelineIds.RoundLevel(i.StageId) == level);
+                    if (taken is not null)
+                        errors.Add("stageId", taken.StageId == round
+                            ? "This round is already scheduled. Reschedule it instead."
+                            : $"{stages[taken.StageId]} is already booked for this candidate, so {stages[round]} cannot be booked as well.");
+                    else if (application.StageId is byte current && PipelineIds.Sibling(current) == round)
+                        errors.Add("stageId", $"The candidate is at {stages[current]}, so {stages[round]} cannot be booked. Only the HR Manager can switch the stage first.");
+                    for (var l = 1; l < level; l++)
                     {
-                        if (!earlier.Any(i => i.StageId == s && i.Status == InterviewStatuses.Completed))
+                        if (!application.Interviews.Any(i => PipelineIds.RoundLevel(i.StageId) == l && i.Status == InterviewStatuses.Completed))
                         {
                             errors.Add("stageId", "The earlier rounds need all their scorecards before this round can be scheduled.");
                             break;
@@ -240,7 +251,9 @@ namespace Ats.Api.Logic.Services
 
             if (request.MoveToInterviewScheduled && application.StageId < InterviewLimits.InterviewScheduledStageId)
             {
-                var scheduled = await _context.PipelineStages.FirstAsync(s => s.StageId == InterviewLimits.InterviewScheduledStageId, ct);
+                // A client round moves the candidate to Client Submitted; any other round to Interview Scheduled.
+                var targetStageId = PipelineIds.IsClientStage(interview.StageId) ? PipelineIds.StageClientSubmitted : InterviewLimits.InterviewScheduledStageId;
+                var scheduled = await _context.PipelineStages.FirstAsync(s => s.StageId == targetStageId, ct);
                 AddStageHistory(application.ApplicationId, application.PipelineStage?.Name, scheduled.Name, me);
                 application.StageId = scheduled.StageId;
                 application.ModifiedBy = me.UserId;
@@ -688,17 +701,27 @@ namespace Ats.Api.Logic.Services
             return list;
         }
 
-        /// <summary>The first round without an active interview, if every earlier round is Completed.</summary>
-        private static byte? NextRound(IEnumerable<Interview> active)
+        /// <summary>The first interview step (1-3) without an active interview, if every earlier step is Completed.</summary>
+        private static int? NextLevel(IEnumerable<Interview> active)
         {
             var list = active.ToList();
-            for (var s = InterviewLimits.Round1StageId; s <= InterviewLimits.HrRoundStageId; s++)
+            for (var level = 1; level <= PipelineIds.RoundLevels; level++)
             {
-                var round = list.FirstOrDefault(i => i.StageId == s);
-                if (round is null) return s;
+                var round = list.FirstOrDefault(i => PipelineIds.RoundLevel(i.StageId) == level);
+                if (round is null) return level;
                 if (round.Status != InterviewStatuses.Completed) return null;
             }
             return null;
+        }
+
+        /// <summary>The suggested round of a step: the client round when the candidate's stage or previous round is a client one.</summary>
+        private static byte DefaultRound(int level, CandidateApplication application)
+        {
+            var rounds = PipelineIds.RoundsAtLevel(level);
+            if (rounds.Count == 1) return rounds[0];
+            var client = (application.StageId is byte stage && PipelineIds.IsClientStage(stage))
+                || application.Interviews.Any(i => PipelineIds.RoundLevel(i.StageId) == level - 1 && PipelineIds.IsClientStage(i.StageId));
+            return client ? rounds[1] : rounds[0];
         }
 
         private async Task<Dictionary<byte, string>> StageNamesAsync(CancellationToken ct) =>

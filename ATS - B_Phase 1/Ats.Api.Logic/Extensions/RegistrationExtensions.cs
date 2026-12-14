@@ -24,6 +24,7 @@ namespace Ats.Api.Logic.Extensions
             services.AddScoped<ICandidateService, CandidateService>();
             services.AddScoped<IKpiService, KpiService>();
             services.AddScoped<IReportService, ReportService>();
+            services.AddScoped<IResumeExtractService, ResumeExtractService>();
             services.Configure<AtsScoringOptions>(configuration.GetSection(AtsScoringOptions.SectionName));
 
             return services;

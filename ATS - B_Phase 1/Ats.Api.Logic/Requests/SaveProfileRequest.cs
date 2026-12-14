@@ -27,5 +27,17 @@ namespace Ats.Api.Logic.Requests
         public string? CurrentCompany { get; set; }
         public decimal? ExpectedCtcLpa { get; set; }
         public string? NoticePeriod { get; set; }
+
+        /// <summary>Years in the required skill, 0 to total experience.</summary>
+        public decimal? RelevantExperienceYrs { get; set; }
+        public string? PrimarySkills { get; set; }
+        public string? SecondarySkills { get; set; }
+        public string? PreferredLocation { get; set; }
+
+        /// <summary>Optional second mobile; same format as Mobile and different from it.</summary>
+        public string? AlternateMobile { get; set; }
+
+        /// <summary>Year of the highest qualification (1970 to next year).</summary>
+        public int? YearOfPassing { get; set; }
     }
 }

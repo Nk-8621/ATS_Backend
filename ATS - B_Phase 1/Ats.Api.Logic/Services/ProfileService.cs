@@ -321,6 +321,33 @@ namespace Ats.Api.Logic.Services
             var notice = Clean(request.NoticePeriod);
             if (notice?.Length > ProfileLimits.NoticePeriod) errors.Add("noticePeriod", $"Keep the notice period under {ProfileLimits.NoticePeriod} characters.");
 
+            decimal? relevant = request.RelevantExperienceYrs is null ? null : Math.Round(request.RelevantExperienceYrs.Value, 1, MidpointRounding.AwayFromZero);
+            if (relevant is not null && (relevant < 0 || relevant > ProfileLimits.ExperienceMax)) errors.Add("relevantExperienceYrs", $"Relevant experience must be between 0 and {ProfileLimits.ExperienceMax} years.");
+            else if (relevant is not null && experience is not null && relevant > experience) errors.Add("relevantExperienceYrs", "Relevant experience cannot be more than total experience.");
+
+            var primarySkills = Clean(request.PrimarySkills);
+            if (primarySkills?.Length > ProfileLimits.Skills) errors.Add("primarySkills", $"Keep the primary skills under {ProfileLimits.Skills} characters.");
+
+            var secondarySkills = Clean(request.SecondarySkills);
+            if (secondarySkills?.Length > ProfileLimits.Skills) errors.Add("secondarySkills", $"Keep the secondary skills under {ProfileLimits.Skills} characters.");
+
+            var preferredLocation = Clean(request.PreferredLocation);
+            if (preferredLocation?.Length > ProfileLimits.Location) errors.Add("preferredLocation", $"Keep the preferred location under {ProfileLimits.Location} characters.");
+
+            string? alternateMobile = null;
+            if (Clean(request.AlternateMobile) is not null)
+            {
+                alternateMobile = NormalizeMobile(request.AlternateMobile);
+                if (alternateMobile is null) errors.Add("alternateMobile", "Enter a valid 10-digit mobile number starting with 6, 7, 8 or 9.");
+                else if (alternateMobile == mobile) errors.Add("alternateMobile", "The alternate number must be different from the mobile number.");
+            }
+
+            var maxYear = AppClock.Today.Year + 1; // final-year students may be added before they pass
+            if (request.YearOfPassing is not null && (request.YearOfPassing < ProfileLimits.YearOfPassingMin || request.YearOfPassing > maxYear))
+            {
+                errors.Add("yearOfPassing", $"Enter a year between {ProfileLimits.YearOfPassingMin} and {maxYear}.");
+            }
+
             var sourceId = request.SourceId ?? ApplicationDefaults.SourceManualUpload;
             if (sourceId is < 1 or > byte.MaxValue || !await _context.CandidateSources.AnyAsync(s => s.SourceId == (byte)sourceId, ct))
             {
@@ -344,7 +371,8 @@ namespace Ats.Api.Logic.Services
                 throw new ValidationFailedException(fieldErrors, message);
             }
 
-            return new ProfileValues(fullName!, mobile!, email!, experience!.Value, location, qualification, ctc, (byte)sourceId, company, expectedCtc, notice);
+            return new ProfileValues(fullName!, mobile!, email!, experience!.Value, location, qualification, ctc, (byte)sourceId, company, expectedCtc, notice,
+                relevant, primarySkills, secondarySkills, preferredLocation, alternateMobile, (short?)request.YearOfPassing);
         }
 
         /// <summary>Saves, turning a unique-key clash (two people saving the same mobile at once) into the duplicate message.</summary>
@@ -400,7 +428,9 @@ namespace Ats.Api.Logic.Services
         private sealed record ProfileValues(
             string FullName, string Mobile, string Email, decimal ExperienceYrs,
             string? Location, string? Qualification, decimal? CtcLpa, byte SourceId,
-            string? CurrentCompany, decimal? ExpectedCtcLpa, string? NoticePeriod)
+            string? CurrentCompany, decimal? ExpectedCtcLpa, string? NoticePeriod,
+            decimal? RelevantExperienceYrs, string? PrimarySkills, string? SecondarySkills, string? PreferredLocation,
+            string? AlternateMobile, short? YearOfPassing)
         {
             public void ApplyTo(Candidate c)
             {
@@ -415,6 +445,12 @@ namespace Ats.Api.Logic.Services
                 c.CurrentCompany = CurrentCompany;
                 c.ExpectedCtcLpa = ExpectedCtcLpa;
                 c.NoticePeriod = NoticePeriod;
+                c.RelevantExperienceYrs = RelevantExperienceYrs;
+                c.PrimarySkills = PrimarySkills;
+                c.SecondarySkills = SecondarySkills;
+                c.PreferredLocation = PreferredLocation;
+                c.AlternateMobile = AlternateMobile;
+                c.YearOfPassing = YearOfPassing;
             }
         }
     }

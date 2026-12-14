@@ -78,7 +78,8 @@ namespace Ats.Api.Logic.Services
                 {
                     RequisitionId = g.Key,
                     Profiles = g.Count(),
-                    InInterview = g.Count(a => a.StageId >= InterviewLimits.InterviewScheduledStageId && a.StageId <= InterviewLimits.HrRoundStageId),
+                    InInterview = g.Count(a => (a.StageId >= PipelineIds.StageInterviewScheduled && a.StageId <= PipelineIds.StageHrRound)
+                        || (a.StageId >= PipelineIds.FirstClientStage && a.StageId <= PipelineIds.LastClientStage)),
                     Offers = g.Count(a => a.StageId >= PipelineIds.StageSelected && a.StageId <= PipelineIds.StageJoined),
                     Filled = g.Count(a => a.StageId == PipelineIds.StageJoined)
                 })

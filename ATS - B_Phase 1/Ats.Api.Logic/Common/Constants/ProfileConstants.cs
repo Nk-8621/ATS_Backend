@@ -11,6 +11,8 @@ namespace Ats.Api.Logic.Common.Constants
         public const decimal CtcMax = 9999.99m;
         public const int Company = 150;
         public const int NoticePeriod = 30;
+        public const int Skills = 300;
+        public const int YearOfPassingMin = 1970;
     }
 
     /// <summary>Default status ids for a new profile (CallStatuses / ScreeningStatuses in 02_reference_data.sql).</summary>

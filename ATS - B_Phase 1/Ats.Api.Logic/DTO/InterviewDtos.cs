@@ -149,6 +149,8 @@ namespace Ats.Api.Logic.DTO
         public string? ClientName { get; set; }
         public string StageName { get; set; } = string.Empty;
         public int NextStageId { get; set; }
+        /// <summary>The rounds that can be booked as the next step (Round 1 and Client Round 1, Round 2 and Client Round 2, or HR Round).</summary>
+        public List<int> NextStageIds { get; set; } = [];
         public string NextRoundName { get; set; } = string.Empty;
         public string? LastRoundSummary { get; set; }
         public string Mobile { get; set; } = string.Empty;

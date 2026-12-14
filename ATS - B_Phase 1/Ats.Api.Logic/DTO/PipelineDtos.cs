@@ -36,5 +36,7 @@ namespace Ats.Api.Logic.DTO
         public int StageId { get; set; }
         public string Name { get; set; } = string.Empty;
         public bool IsInterviewRound { get; set; }
+        /// <summary>Pipeline step. Paired stages (e.g. Round 1 and Client Round 1) share it; only one of a pair is used.</summary>
+        public int SortOrder { get; set; }
     }
 }

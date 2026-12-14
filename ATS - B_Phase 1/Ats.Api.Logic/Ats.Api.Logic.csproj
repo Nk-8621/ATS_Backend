@@ -12,6 +12,8 @@
 
   <ItemGroup>
     <PackageReference Include="AutoMapper" Version="13.0.1" />
+    <!-- PdfPig (by UglyToad, MIT licence): reads the text of PDF resumes for "Extract details". The NuGet ID is "PdfPig". -->
+    <PackageReference Include="PdfPig" Version="0.1.9" />
   </ItemGroup>
 
   <ItemGroup>

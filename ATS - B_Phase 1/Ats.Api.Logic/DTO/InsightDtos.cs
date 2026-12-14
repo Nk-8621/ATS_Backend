@@ -14,6 +14,12 @@ namespace Ats.Api.Logic.DTO
         public decimal? CtcLpa { get; set; }
         public decimal? ExpectedCtcLpa { get; set; }
         public string? NoticePeriod { get; set; }
+        public decimal? RelevantExperienceYrs { get; set; }
+        public string? PrimarySkills { get; set; }
+        public string? SecondarySkills { get; set; }
+        public string? PreferredLocation { get; set; }
+        public string? AlternateMobile { get; set; }
+        public short? YearOfPassing { get; set; }
         public string SourceName { get; set; } = string.Empty;
         public int RequisitionId { get; set; }
         public string ReqCode { get; set; } = string.Empty;
