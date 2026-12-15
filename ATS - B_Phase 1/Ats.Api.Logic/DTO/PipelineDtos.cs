@@ -28,6 +28,12 @@ namespace Ats.Api.Logic.DTO
         public DateTime ScheduledAt { get; set; }
 
         public string? Feedback { get; set; }
+
+        /// <summary>Scheduled, Completed, Cancelled or NoShow.</summary>
+        public string Status { get; set; } = string.Empty;
+
+        /// <summary>Panel result once Completed: Selected, Further round, On hold or Rejected.</summary>
+        public string? Outcome { get; set; }
     }
 
     /// <summary>A pipeline stage for the dropdown.</summary>

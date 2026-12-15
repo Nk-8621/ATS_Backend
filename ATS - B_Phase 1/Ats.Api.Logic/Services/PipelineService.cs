@@ -84,6 +84,7 @@ namespace Ats.Api.Logic.Services
                 .AsTracking()
                 .Include(a => a.PipelineStage)
                 .Include(a => a.Candidate)
+                .Include(a => a.Interviews)
                 .Where(a => ids.Contains(a.ApplicationId) && a.IsActive && a.ScreeningStatusId == PipelineIds.ScreeningShortlisted
                          && !a.Requisition.IsDeleted
                          && (me.IsHrManager || a.Requisition.RecruiterUserId == me.UserId))
@@ -93,6 +94,21 @@ namespace Ats.Api.Logic.Services
                 throw new DataNotFoundException("One or more selected candidates were not found in your pipeline. Refresh and try again.");
             }
 
+            // Rejected by an interview panel: the journey ends, so the only move left is to Rejected (for everyone).
+            if (stage!.StageId != PipelineIds.StageRejected)
+            {
+                var panelRejected = applications
+                    .Where(a => a.Interviews.Any(i => i.Status == InterviewStatuses.Completed && i.Outcome == PipelineIds.OutcomeRejected))
+                    .Select(a => a.Candidate.FullName)
+                    .ToList();
+                if (panelRejected.Count > 0)
+                {
+                    var rejectedErr = new ValidationErrors();
+                    rejectedErr.Add("stageId",
+                        $"Rejected by an interview panel, so they can only be moved to Rejected. Not moved to {stage.Name}: {string.Join(", ", panelRejected)}.");
+                    rejectedErr.ThrowIfAny();
+                }
+            }
             // Forward only: a recruiter cannot move a candidate back to an earlier stage (or out of Rejected).
             // The HR Manager can, to correct mistakes. Nothing is changed if any selected candidate would go back.
             if (!me.IsHrManager)

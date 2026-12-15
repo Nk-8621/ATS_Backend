@@ -78,6 +78,8 @@ namespace Ats.Api.Logic.Services
             var result = new List<SchedulableCandidateDto>();
             foreach (var a in applications)
             {
+                // Rejected by a panel: the journey ends, no further round.
+                if (a.Interviews.Any(i => i.Status == InterviewStatuses.Completed && i.Outcome == PipelineIds.OutcomeRejected)) continue;
                 var level = NextLevel(a.Interviews);
                 if (level is null) continue;
                 var next = DefaultRound(level.Value, a);
@@ -216,6 +218,9 @@ namespace Ats.Api.Logic.Services
                             : $"{stages[taken.StageId]} is already booked for this candidate, so {stages[round]} cannot be booked as well.");
                     else if (application.StageId is byte current && PipelineIds.Sibling(current) == round)
                         errors.Add("stageId", $"The candidate is at {stages[current]}, so {stages[round]} cannot be booked. Only the HR Manager can switch the stage first.");
+                    var rejectedRound = application.Interviews.FirstOrDefault(i => i.Status == InterviewStatuses.Completed && i.Outcome == PipelineIds.OutcomeRejected);
+                    if (rejectedRound is not null)
+                        errors.Add("stageId", $"The panel rejected the candidate in {stages[rejectedRound.StageId]}, so no further round can be booked. Move the candidate to Rejected.");
                     for (var l = 1; l < level; l++)
                     {
                         if (!application.Interviews.Any(i => PipelineIds.RoundLevel(i.StageId) == l && i.Status == InterviewStatuses.Completed))
