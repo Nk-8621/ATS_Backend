@@ -90,21 +90,32 @@ namespace Ats.Api.Logic.Services
                     "You are not authorized to update screening details.");
 
             if (request.ApplicationId <= 0)
-                throw new ArgumentException("Invalid ApplicationId.");
+                { var invalid = new ValidationErrors(); invalid.Add("applicationId", "Choose a valid candidate."); invalid.ThrowIfAny(); }
 
             var newCallStatus = await _context.CallStatuses
                 .FirstOrDefaultAsync(
                     s => s.CallStatusId == request.CallStatusId, ct);
 
             if (newCallStatus == null)
-                throw new ArgumentException("Invalid CallStatusId.");
+                { var invalid = new ValidationErrors(); invalid.Add("callStatusId", "Choose a valid call status."); invalid.ThrowIfAny(); }
 
             var newScreeningStatus = await _context.ScreeningStatuses
                 .FirstOrDefaultAsync(
                     s => s.ScreeningStatusId == request.ScreeningStatusId, ct);
 
             if (newScreeningStatus == null)
-                throw new ArgumentException("Invalid ScreeningStatusId.");
+                { var invalid = new ValidationErrors(); invalid.Add("screeningStatusId", "Choose a valid screening status."); invalid.ThrowIfAny(); }
+
+            // The same rules as the Screening & calling screen: shortlist only after a connected call,
+            // and a call back always has a time.
+            {
+                var rules = new ValidationErrors();
+                if (request.ScreeningStatusId == PipelineIds.ScreeningShortlisted && request.CallStatusId is not (2 or 5))
+                    rules.Add("screeningStatusId", "Shortlist after a connected call (Connected or Interested).");
+                if (request.CallStatusId == 4 && request.CallbackAt is null)
+                    rules.Add("callbackAt", "Choose when to call back.");
+                rules.ThrowIfAny();
+            }
 
             byte? newStageId = null;
 
@@ -123,7 +134,7 @@ namespace Ats.Api.Logic.Services
             }
             else
             {
-                throw new ArgumentException("Invalid ScreeningStatusId.");
+                { var invalid = new ValidationErrors(); invalid.Add("screeningStatusId", "Choose a valid screening status."); invalid.ThrowIfAny(); }
             }
 
             var application = await _context.CandidateApplications
@@ -219,29 +230,31 @@ namespace Ats.Api.Logic.Services
 
                 application.StageId = newStageId;
             }
-            if (string.IsNullOrWhiteSpace(request.Remark))
+            // Remarks are the call history: an empty remark adds nothing and never deletes earlier remarks,
+            // and the same text as the latest remark is not stored a second time.
+            var remarkText = request.Remark?.Trim();
+            if (!string.IsNullOrEmpty(remarkText))
             {
-               
-                var existingRemarks = _context.ApplicationRemarks
-                    .Where(r => r.ApplicationId == application.ApplicationId);
-
-                _context.ApplicationRemarks.RemoveRange(existingRemarks);
-            }
-            else
-            {
-                
-                _context.ApplicationRemarks.Add(new ApplicationRemark
+                var latest = await _context.ApplicationRemarks
+                    .Where(r => r.ApplicationId == application.ApplicationId)
+                    .OrderByDescending(r => r.CreatedOn)
+                    .Select(r => r.RemarkText)
+                    .FirstOrDefaultAsync(ct);
+                if (!string.Equals(latest, remarkText, StringComparison.Ordinal))
                 {
-                    ApplicationId = application.ApplicationId,
-                    RemarkText = request.Remark.Trim(),
-                    CreatedBy = me.UserId,
-                    CreatedOn = utcNow
-                });
+                    _context.ApplicationRemarks.Add(new ApplicationRemark
+                    {
+                        ApplicationId = application.ApplicationId,
+                        RemarkText = remarkText,
+                        CreatedBy = me.UserId,
+                        CreatedOn = utcNow
+                    });
+                }
             }
 
             // Call back (CallStatusId 4) keeps the requested callback time; any other call status clears it.
             if (request.CallStatusId == 4 && request.CallbackAt is not null && request.CallbackAt <= now)
-                throw new ArgumentException("Choose a callback time in the future.");
+                { var invalid = new ValidationErrors(); invalid.Add("callbackAt", "Choose a call-back time in the future."); invalid.ThrowIfAny(); }
             application.CallbackAt = request.CallStatusId == 4 ? request.CallbackAt : null;
 
             application.ModifiedBy = me.UserId;

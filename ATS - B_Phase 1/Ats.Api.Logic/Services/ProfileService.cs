@@ -76,6 +76,13 @@ namespace Ats.Api.Logic.Services
         {
             var me = CurrentUserContextHelper.GetRequiredUser();
             var requisition = await GetVisibleRequisitionAsync(me, requisitionId, ct);
+            // Same rule as the screens: a closed requisition takes no new candidates.
+            if (requisition.Status == RequisitionStatus.Closed)
+            {
+                var closed = new ValidationErrors();
+                closed.Add("requisitionId", "This requisition is closed. Reopen it to add candidates.");
+                closed.ThrowIfAny();
+            }
             var values = await ValidateAsync(request, existingCandidateId: null, ct);
 
             var candidate = new Candidate { CreatedBy = me.UserId };

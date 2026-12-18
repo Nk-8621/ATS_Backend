@@ -188,7 +188,9 @@ namespace Ats.Api.Logic.Services
             var errors = new ValidationErrors();
             if (request is null) { errors.Add("request", "Fill in the interview details."); errors.ThrowIfAny(); }
 
+            // Tracked: booking may move the candidate to Interview Scheduled (the context reads without tracking by default).
             var application = request!.ApplicationId is null ? null : await VisibleApplications(me)
+                .AsTracking()
                 .Include(a => a.Candidate)
                 .Include(a => a.Requisition)
                 .Include(a => a.PipelineStage)
@@ -565,8 +567,11 @@ namespace Ats.Api.Logic.Services
                 .Include(i => i.PanelMembers).ThenInclude(p => p.Interviewer)
                 .Include(i => i.Scorecards);
 
+        // Tracked: the caller changes the interview (edit, reschedule, cancel, scorecards) and saves it.
+        // The context reads without tracking by default, so without AsTracking nothing would be saved.
         private async Task<Interview> LoadForChangeAsync(UserDetail me, int interviewId, CancellationToken ct) =>
             await VisibleInterviews(me)
+                .AsTracking()
                 .Include(i => i.Application).ThenInclude(a => a.Candidate)
                 .Include(i => i.Application).ThenInclude(a => a.Requisition).ThenInclude(r => r.JobDescription)
                 .Include(i => i.PanelMembers)
