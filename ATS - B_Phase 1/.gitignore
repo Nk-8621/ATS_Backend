@@ -6,3 +6,5 @@ obj/
 appsettings.*.local.json
 # Uploaded files (JD, resumes) stored by the API during development
 App_Data/
+# API test results (Tests/E2E/Run-ApiE2E.ps1 writes them here)
+Tests/E2E/output/

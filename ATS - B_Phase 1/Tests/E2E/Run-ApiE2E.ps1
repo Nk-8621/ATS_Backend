@@ -445,7 +445,9 @@ Check 'Add a candidate to a closed requisition -> 400' ($r.Status -eq 400) "got 
 # ---------------------------------------------------------------- summary
 $pass = @($results | Where-Object { $_.Result -eq 'PASS' }).Count
 $fail = @($results | Where-Object { $_.Result -eq 'FAIL' }).Count
-$csv = Join-Path $here "results-$tag.csv"
+$outDir = Join-Path $here "output"   # test results go here; git ignores this folder
+if (-not (Test-Path $outDir)) { New-Item -ItemType Directory -Path $outDir | Out-Null }
+$csv = Join-Path $outDir "results-$tag.csv"
 $results | Export-Csv -NoTypeInformation -Path $csv -Encoding UTF8
 Write-Host ''
 Write-Host "Run $tag finished: $pass passed, $fail failed. Results: $csv" -ForegroundColor Yellow
