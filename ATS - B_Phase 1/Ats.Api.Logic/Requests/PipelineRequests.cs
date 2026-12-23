@@ -5,6 +5,9 @@ namespace Ats.Api.Logic.Requests
     {
         public List<int>? ApplicationIds { get; set; }
         public int? StageId { get; set; }
+
+        /// <summary>Required when moving to Client Submitted: the client the profile is sent to.</summary>
+        public string? ClientName { get; set; }
     }
 
     /// <summary>PUT /api/pipeline/{applicationId}/interviews/{stageId} - date/time and feedback of a round.</summary>

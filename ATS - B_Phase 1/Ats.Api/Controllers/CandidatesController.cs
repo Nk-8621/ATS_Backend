@@ -10,7 +10,7 @@ namespace Ats.Api.Controllers
     /// <summary>Candidates across requisitions, and the manual "entered in KEKA" mark.</summary>
     [ApiController]
     [AuthorizeUser]
-    public class CandidatesController : ControllerBase
+    public sealed class CandidatesController : ControllerBase
     {
         private readonly ILogger<CandidatesController> _log;
         private readonly ICandidateService _candidateService;

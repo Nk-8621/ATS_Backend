@@ -13,7 +13,7 @@ namespace Ats.Api.AttributeFilters
     /// AtsScoring:ApiKey in the X-Api-Key header. If no key is configured the endpoints are switched off.
     /// </summary>
     [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method)]
-    public class ScoringApiKeyAttribute : Attribute, IAuthorizationFilter
+    public sealed class ScoringApiKeyAttribute : Attribute, IAuthorizationFilter
     {
         public const string HeaderName = "X-Api-Key";
 

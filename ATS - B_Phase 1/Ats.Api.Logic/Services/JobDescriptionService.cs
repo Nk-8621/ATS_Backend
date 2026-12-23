@@ -22,7 +22,7 @@ namespace Ats.Api.Logic.Services
     /// - The JD file (PDF, DOC, DOCX, up to 500 KB) can be attached after the JD is saved. A new file replaces the old one.
     /// - Every create/update writes an AuditLog row.
     /// </summary>
-    public class JobDescriptionService : IJobDescriptionService
+    public sealed class JobDescriptionService : IJobDescriptionService
     {
         private readonly IApplicationDbContext _context;
         private readonly IFileStorageService _fileStorage;
@@ -284,13 +284,13 @@ namespace Ats.Api.Logic.Services
                 errors.Add("responsibilities", "Add key skills or responsibilities.");
             }
 
-            CheckLength(errors, "clientName", clientName, JdLimits.ClientName);
-            CheckLength(errors, "experienceRequired", experience, JdLimits.ExperienceRequired);
-            CheckLength(errors, "qualification", qualification, JdLimits.Qualification);
-            CheckLength(errors, "budgetRange", budget, JdLimits.BudgetRange);
-            CheckLength(errors, "noticePeriod", notice, JdLimits.NoticePeriod);
-            CheckLength(errors, "keySkills", keySkills, JdLimits.KeySkills);
-            CheckLength(errors, "responsibilities", responsibilities, JdLimits.Responsibilities);
+            CheckText(errors, "clientName", clientName, JdLimits.ClientName, TextKind.Text);
+            CheckText(errors, "experienceRequired", experience, JdLimits.ExperienceRequired, TextKind.Experience);
+            CheckText(errors, "qualification", qualification, JdLimits.Qualification, TextKind.Text);
+            CheckText(errors, "budgetRange", budget, JdLimits.BudgetRange, TextKind.Budget);
+            CheckText(errors, "noticePeriod", notice, JdLimits.NoticePeriod, TextKind.Notice);
+            CheckText(errors, "keySkills", keySkills, JdLimits.KeySkills, TextKind.Text);
+            CheckText(errors, "responsibilities", responsibilities, JdLimits.Responsibilities, TextKind.Text);
             errors.ThrowIfAny();
 
             return new JdValues(hireType!, clientName, experience, qualification, budget, notice, keySkills, responsibilities);
@@ -306,11 +306,15 @@ namespace Ats.Api.Logic.Services
             return string.IsNullOrEmpty(trimmed) ? null : trimmed;
         }
 
-        private static void CheckLength(ValidationErrors errors, string field, string? value, int max)
+        private static void CheckText(ValidationErrors errors, string field, string? value, int max, TextKind kind)
         {
             if (value is not null && value.Length > max)
             {
                 errors.Add(field, $"Keep this under {max} characters.");
+            }
+            else if (TextRules.Problem(value, kind) is { } problem)
+            {
+                errors.Add(field, problem);
             }
         }
 

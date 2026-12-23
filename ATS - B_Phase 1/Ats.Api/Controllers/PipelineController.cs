@@ -11,7 +11,7 @@ namespace Ats.Api.Controllers
     /// <summary>Interview Pipeline: shortlisted candidates, stage changes (single or bulk), interview rounds.</summary>
     [ApiController]
     [AuthorizeUser]
-    public class PipelineController : ControllerBase
+    public sealed class PipelineController : ControllerBase
     {
         private readonly ILogger<PipelineController> _log;
         private readonly IPipelineService _pipelineService;

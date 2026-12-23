@@ -14,7 +14,7 @@ namespace Ats.Api.Controllers
     /// </summary>
     [ApiController]
     [ScoringApiKey]
-    public class AtsScoringController : ControllerBase
+    public sealed class AtsScoringController : ControllerBase
     {
         private readonly ILogger<AtsScoringController> _log;
         private readonly IAtsScoreService _atsScoreService;

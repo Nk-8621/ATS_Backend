@@ -26,7 +26,7 @@ namespace Ats.Api.Logic.Services
     /// - A new profile starts as Not called / Pending screening.
     /// - Every add/edit/file change writes an AuditLog row.
     /// </summary>
-    public partial class ProfileService : IProfileService
+    public sealed partial class ProfileService : IProfileService
     {
         private readonly IApplicationDbContext _context;
         private readonly IFileStorageService _fileStorage;
@@ -296,6 +296,8 @@ namespace Ats.Api.Logic.Services
             var fullName = Clean(request.FullName);
             if (fullName is null) errors.Add("fullName", "Enter the candidate's name.");
             else if (fullName.Length > ProfileLimits.FullName) errors.Add("fullName", $"Keep the name under {ProfileLimits.FullName} characters.");
+            else if (!PersonNamePattern().IsMatch(fullName)) errors.Add("fullName", "Use letters only (spaces, dots and hyphens are allowed).");
+            else if (fullName.Count(char.IsLetter) < 2) errors.Add("fullName", "Enter at least 2 letters.");
 
             var mobile = NormalizeMobile(request.Mobile);
             if (Clean(request.Mobile) is null) errors.Add("mobile", "Enter the mobile number.");
@@ -310,23 +312,29 @@ namespace Ats.Api.Logic.Services
             else if (experience < 0 || experience > ProfileLimits.ExperienceMax) errors.Add("experienceYrs", $"Experience must be between 0 and {ProfileLimits.ExperienceMax} years.");
 
             decimal? ctc = request.CtcLpa is null ? null : Math.Round(request.CtcLpa.Value, 2, MidpointRounding.AwayFromZero);
+            // Freshers (experience 0) may send 0 or nothing for the current CTC; 0 is stored as "no CTC".
+            if (ctc == 0 && experience == 0) ctc = null;
             if (ctc is null && experience > 0) errors.Add("ctcLpa", "Enter the current CTC (required when experience is more than 0).");
             else if (ctc is not null && (ctc <= 0 || ctc > ProfileLimits.CtcMax)) errors.Add("ctcLpa", $"CTC must be more than 0 and up to {ProfileLimits.CtcMax} LPA.");
 
             var location = Clean(request.Location);
             if (location?.Length > ProfileLimits.Location) errors.Add("location", $"Keep the location under {ProfileLimits.Location} characters.");
+            else if (TextRules.Problem(location, TextKind.Location) is { } locationProblem) errors.Add("location", locationProblem);
 
             var qualification = Clean(request.Qualification);
             if (qualification?.Length > ProfileLimits.Qualification) errors.Add("qualification", $"Keep the qualification under {ProfileLimits.Qualification} characters.");
+            else if (TextRules.Problem(qualification, TextKind.Text) is { } qualificationProblem) errors.Add("qualification", qualificationProblem);
 
             var company = Clean(request.CurrentCompany);
             if (company?.Length > ProfileLimits.Company) errors.Add("currentCompany", $"Keep the company under {ProfileLimits.Company} characters.");
+            else if (TextRules.Problem(company, TextKind.Text) is { } companyProblem) errors.Add("currentCompany", companyProblem);
 
             decimal? expectedCtc = request.ExpectedCtcLpa is null ? null : Math.Round(request.ExpectedCtcLpa.Value, 2, MidpointRounding.AwayFromZero);
             if (expectedCtc is not null && (expectedCtc <= 0 || expectedCtc > ProfileLimits.CtcMax)) errors.Add("expectedCtcLpa", $"Expected CTC must be more than 0 and up to {ProfileLimits.CtcMax} LPA.");
 
             var notice = Clean(request.NoticePeriod);
             if (notice?.Length > ProfileLimits.NoticePeriod) errors.Add("noticePeriod", $"Keep the notice period under {ProfileLimits.NoticePeriod} characters.");
+            else if (TextRules.Problem(notice, TextKind.Notice) is { } noticeProblem) errors.Add("noticePeriod", noticeProblem);
 
             decimal? relevant = request.RelevantExperienceYrs is null ? null : Math.Round(request.RelevantExperienceYrs.Value, 1, MidpointRounding.AwayFromZero);
             if (relevant is not null && (relevant < 0 || relevant > ProfileLimits.ExperienceMax)) errors.Add("relevantExperienceYrs", $"Relevant experience must be between 0 and {ProfileLimits.ExperienceMax} years.");
@@ -334,12 +342,15 @@ namespace Ats.Api.Logic.Services
 
             var primarySkills = Clean(request.PrimarySkills);
             if (primarySkills?.Length > ProfileLimits.Skills) errors.Add("primarySkills", $"Keep the primary skills under {ProfileLimits.Skills} characters.");
+            else if (TextRules.Problem(primarySkills, TextKind.Text) is { } primarySkillsProblem) errors.Add("primarySkills", primarySkillsProblem);
 
             var secondarySkills = Clean(request.SecondarySkills);
             if (secondarySkills?.Length > ProfileLimits.Skills) errors.Add("secondarySkills", $"Keep the secondary skills under {ProfileLimits.Skills} characters.");
+            else if (TextRules.Problem(secondarySkills, TextKind.Text) is { } secondarySkillsProblem) errors.Add("secondarySkills", secondarySkillsProblem);
 
             var preferredLocation = Clean(request.PreferredLocation);
             if (preferredLocation?.Length > ProfileLimits.Location) errors.Add("preferredLocation", $"Keep the preferred location under {ProfileLimits.Location} characters.");
+            else if (TextRules.Problem(preferredLocation, TextKind.Location) is { } preferredLocationProblem) errors.Add("preferredLocation", preferredLocationProblem);
 
             string? alternateMobile = null;
             if (Clean(request.AlternateMobile) is not null)
@@ -429,8 +440,12 @@ namespace Ats.Api.Logic.Services
         [GeneratedRegex(@"^[6-9][0-9]{9}$")]
         private static partial Regex MobilePattern();
 
-        [GeneratedRegex(@"^[^@\s]+@[^@\s]+\.[^@\s]+$")]
+        [GeneratedRegex(@"^[A-Za-z0-9_%+'-]+(\.[A-Za-z0-9_%+'-]+)*@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$")]
         private static partial Regex EmailPattern();
+
+        /// <summary>Person names: letters (any language), spaces, dots and hyphens only; must start with a letter.</summary>
+        [GeneratedRegex(@"^\p{L}[\p{L}\p{M} .-]*$")]
+        private static partial Regex PersonNamePattern();
 
         private sealed record ProfileValues(
             string FullName, string Mobile, string Email, decimal ExperienceYrs,

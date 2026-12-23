@@ -13,7 +13,7 @@ namespace Ats.Api.Logic.Services
     /// Recruiters see their own requisitions; the HR Manager sees all, optionally one recruiter.
     /// Phase 1 volumes are small, so rows are read once and counted in memory.
     /// </summary>
-    public class ReportService : IReportService
+    public sealed class ReportService : IReportService
     {
         private readonly IApplicationDbContext _context;
         private readonly IInterviewService _interviews;

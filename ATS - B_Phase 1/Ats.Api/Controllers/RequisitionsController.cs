@@ -12,7 +12,7 @@ namespace Ats.Api.Controllers
     [Route("api/requisitions")]
     [ApiController]
     [AuthorizeUser]
-    public class RequisitionsController : ControllerBase
+    public sealed class RequisitionsController : ControllerBase
     {
         private readonly ILogger<RequisitionsController> _log;
         private readonly IRequisitionService _requisitionService;

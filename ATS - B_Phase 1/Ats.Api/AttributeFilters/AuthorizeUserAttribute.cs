@@ -9,7 +9,7 @@ namespace Ats.Api.AttributeFilters
     /// Role rules (recruiter vs HR Manager) are checked in the Logic services.
     /// </summary>
     [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method)]
-    public class AuthorizeUserAttribute : Attribute, IAuthorizationFilter
+    public sealed class AuthorizeUserAttribute : Attribute, IAuthorizationFilter
     {
         public void OnAuthorization(AuthorizationFilterContext context)
         {

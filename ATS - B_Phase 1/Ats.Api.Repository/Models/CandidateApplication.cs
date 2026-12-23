@@ -27,6 +27,9 @@ public partial class CandidateApplication
 
     public byte? StageId { get; set; }
 
+    /// <summary>Client the profile was sent to when moved to Client Submitted (16_submitted_to_client.sql).</summary>
+    public string? SubmittedToClient { get; set; }
+
     public bool IsActive { get; set; }
 
     /// <summary>When the recruiter should call back (call status "Call back").</summary>

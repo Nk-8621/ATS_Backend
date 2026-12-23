@@ -26,7 +26,7 @@ namespace Ats.Api.Logic.Services
     ///   Completed and its outcome is the majority recommendation (a tie goes to the more cautious one).
     /// - Phase 1: the recruiter records the scorecard for each panel member (interviewers do not sign in yet).
     /// </summary>
-    public class InterviewService : IInterviewService
+    public sealed class InterviewService : IInterviewService
     {
         private readonly IApplicationDbContext _context;
         private readonly ILogger<InterviewService> _log;
@@ -68,7 +68,8 @@ namespace Ats.Api.Logic.Services
                 .Include(a => a.Interviews)
                 .Where(a => a.IsActive && a.ScreeningStatusId == PipelineIds.ScreeningShortlisted
                          && a.StageId != null
-                         && (a.StageId <= PipelineIds.StageHrRound || (a.StageId >= PipelineIds.FirstClientStage && a.StageId <= PipelineIds.LastClientStage))
+                         && ((a.StageId >= PipelineIds.StageShortlisted && a.StageId <= PipelineIds.StageHrRound)
+                             || (a.StageId >= PipelineIds.FirstClientStage && a.StageId <= PipelineIds.LastClientStage))
                          && a.Requisition.Status != RequisitionStatus.Closed && !a.Requisition.IsDeleted
                          && (me.IsHrManager || a.Requisition.RecruiterUserId == me.UserId))
                 .OrderBy(a => a.Candidate.FullName)
@@ -96,7 +97,9 @@ namespace Ats.Api.Logic.Services
                     ClientName = a.Requisition.ClientName,
                     StageName = a.PipelineStage?.Name ?? string.Empty,
                     NextStageId = next,
-                    NextStageIds = PipelineIds.RoundsAtLevel(level.Value).Select(r => (int)r).ToList(),
+                    NextStageIds = PipelineIds.RoundsAtLevel(level.Value)
+                        .Where(r => a.Requisition.HireType == HireTypes.Client || !PipelineIds.IsClientStage(r))
+                        .Select(r => (int)r).ToList(),
                     NextRoundName = stages[next],
                     LastRoundSummary = last is null ? null : $"{stages[last.StageId]} · {last.Outcome}",
                     Mobile = a.Candidate.Mobile
@@ -132,7 +135,7 @@ namespace Ats.Api.Logic.Services
                     Department = i.Department,
                     ThisWeek = mine.Count(p => p.ScheduledAt >= weekStart && p.ScheduledAt < weekEnd),
                     Upcoming = mine.Count(p => p.ScheduledAt > now),
-                    PendingFeedback = mine.Count(p => p.Status == InterviewStatuses.Scheduled && p.ScheduledAt.AddMinutes(p.DurationMin) <= now && !p.Submitted),
+                    PendingFeedback = mine.Count(p => (p.Status == InterviewStatuses.Scheduled || p.Status == InterviewStatuses.Held) && p.ScheduledAt.AddMinutes(p.DurationMin) <= now && !p.Submitted),
                     AverageRatingGiven = ratings.FirstOrDefault(r => r.InterviewerId == i.InterviewerId)?.Avg is decimal avg ? Math.Round(avg, 1) : null,
                     RoundTypes = mine.Select(p => p.RoundType).Distinct().OrderBy(t => t).ToList()
                 };
@@ -212,13 +215,17 @@ namespace Ats.Api.Logic.Services
                 {
                     var round = (byte)stageId!.Value;
                     var stages = await StageNamesAsync(ct);
+                    // Client rounds only for client-hire requisitions (agreed 23 Dec).
+                    if (PipelineIds.IsClientStage(round) && application.Requisition.HireType != HireTypes.Client)
+                        errors.Add("stageId", $"{PipelineMessages.ClientHireOnly} Book {stages[PipelineIds.Sibling(round) ?? round]} instead.");
                     // Each interview step has one round: Round 1 or Client Round 1, Round 2 or Client Round 2, HR Round.
                     var taken = application.Interviews.FirstOrDefault(i => PipelineIds.RoundLevel(i.StageId) == level);
                     if (taken is not null)
                         errors.Add("stageId", taken.StageId == round
                             ? "This round is already scheduled. Reschedule it instead."
                             : $"{stages[taken.StageId]} is already booked for this candidate, so {stages[round]} cannot be booked as well.");
-                    else if (application.StageId is byte current && PipelineIds.Sibling(current) == round)
+                    // The other round of a pair can be booked only when the candidate's own round is not active (e.g. it was cancelled).
+                    else if (application.StageId is byte current && PipelineIds.Sibling(current) == round && application.Interviews.Any(i => i.StageId == current))
                         errors.Add("stageId", $"The candidate is at {stages[current]}, so {stages[round]} cannot be booked. Only the HR Manager can switch the stage first.");
                     var rejectedRound = application.Interviews.FirstOrDefault(i => i.Status == InterviewStatuses.Completed && i.Outcome == PipelineIds.OutcomeRejected);
                     if (rejectedRound is not null)
@@ -256,13 +263,18 @@ namespace Ats.Api.Logic.Services
             var names = await InterviewerNamesAsync(panel, ct);
             AddEvent(interview.InterviewId, InterviewEventTypes.Scheduled, $"Scheduled for {Format(interview.ScheduledAt)} · {interview.RoundType} · {interview.Mode} · panel: {names}", me);
 
-            if (request.MoveToInterviewScheduled && application.StageId < InterviewLimits.InterviewScheduledStageId)
+            // Booking a round moves the candidate to that round's stage (agreed 23 Dec): Round 1 booked -> stage Round 1, and so on.
+            // Only forward, or to the other stage of the same step (e.g. Round 2 -> Client Round 2 when the client round is booked).
+            var roundStage = await _context.PipelineStages.FirstAsync(s => s.StageId == interview.StageId, ct);
+            var currentSort = application.PipelineStage?.SortOrder ?? 0;
+            var isPairOfCurrent = application.StageId is byte stageNow && PipelineIds.Sibling(stageNow) == roundStage.StageId;
+            if (application.StageId != roundStage.StageId && (currentSort < roundStage.SortOrder || isPairOfCurrent))
             {
-                // A client round moves the candidate to Client Submitted; any other round to Interview Scheduled.
-                var targetStageId = PipelineIds.IsClientStage(interview.StageId) ? PipelineIds.StageClientSubmitted : InterviewLimits.InterviewScheduledStageId;
-                var scheduled = await _context.PipelineStages.FirstAsync(s => s.StageId == targetStageId, ct);
-                AddStageHistory(application.ApplicationId, application.PipelineStage?.Name, scheduled.Name, me);
-                application.StageId = scheduled.StageId;
+                AddStageHistory(application.ApplicationId, application.PipelineStage?.Name, roundStage.Name, me);
+                application.StageId = roundStage.StageId;
+                // Booked a client round without going through Client Submitted: the client is the requisition's client.
+                if (PipelineIds.IsClientStage(roundStage.StageId) && string.IsNullOrWhiteSpace(application.SubmittedToClient))
+                    application.SubmittedToClient = application.Requisition.ClientName;
                 application.ModifiedBy = me.UserId;
                 application.ModifiedOn = DateTime.UtcNow;
             }
@@ -315,7 +327,7 @@ namespace Ats.Api.Logic.Services
             var me = CurrentUserContextHelper.GetRequiredUser();
             var interview = await LoadForChangeAsync(me, interviewId, ct);
             var errors = new ValidationErrors();
-            if (interview.Status != InterviewStatuses.Scheduled) errors.Add("interview", "Only a scheduled interview can be rescheduled.");
+            if (!IsOpen(interview)) errors.Add("interview", "Only a scheduled interview can be rescheduled.");
             if (interview.Scorecards.Count > 0) errors.Add("interview", "Scorecards are already recorded for this interview.");
             var reason = Clean(request?.Reason);
             if (reason is null) errors.Add("reason", "Choose the reason for rescheduling.");
@@ -332,6 +344,7 @@ namespace Ats.Api.Logic.Services
             interview.ScheduledAt = Minute(request!.ScheduledAt!.Value);
             interview.DurationMin = (short)duration;
             interview.RescheduleCount++;
+            interview.Status = InterviewStatuses.Scheduled;
             interview.ModifiedBy = me.UserId;
             interview.ModifiedOn = DateTime.UtcNow;
             AddEvent(interview.InterviewId, InterviewEventTypes.Rescheduled, $"Rescheduled from {Format(oldAt)} to {Format(interview.ScheduledAt)} · {reason}{(note is null ? "" : " · " + note)}", me);
@@ -345,7 +358,7 @@ namespace Ats.Api.Logic.Services
             var interview = await LoadForChangeAsync(me, interviewId, ct);
             var errors = new ValidationErrors();
             var noShow = request?.NoShow == true;
-            if (interview.Status != InterviewStatuses.Scheduled) errors.Add("interview", "Only a scheduled interview can be cancelled.");
+            if (!IsOpen(interview)) errors.Add("interview", "Only a scheduled interview can be cancelled.");
             if (interview.Scorecards.Count > 0) errors.Add("interview", "Scorecards are already recorded for this interview.");
             if (noShow && interview.ScheduledAt > AppClock.Now) errors.Add("noShow", "A no-show can be marked only after the interview start time.");
             var reason = Clean(request?.Reason);
@@ -362,6 +375,31 @@ namespace Ats.Api.Logic.Services
             return await LoadDetailAsync(me, interviewId, ct);
         }
 
+        /// <summary>
+        /// Records that the interview took place, so the panel's scorecards can be added (agreed 23 Dec: the app no longer
+        /// assumes an interview was held just because its time has passed). Allowed from the start time onward.
+        /// </summary>
+        public async Task<InterviewDetailDto> MarkHeldAsync(int interviewId, CancellationToken ct)
+        {
+            var me = CurrentUserContextHelper.GetRequiredUser();
+            var interview = await LoadForChangeAsync(me, interviewId, ct);
+            var errors = new ValidationErrors();
+            if (interview.Status != InterviewStatuses.Scheduled) errors.Add("interview", "Only a scheduled interview can be recorded as held.");
+            else if (interview.ScheduledAt > AppClock.Now) errors.Add("interview", "An interview can be recorded as held only after its start time.");
+            errors.ThrowIfAny();
+
+            interview.Status = InterviewStatuses.Held;
+            interview.ModifiedBy = me.UserId;
+            interview.ModifiedOn = DateTime.UtcNow;
+            AddEvent(interview.InterviewId, InterviewEventTypes.Held, "Interview recorded as held", me);
+            await _context.SaveChangesAsync(ct);
+            return await LoadDetailAsync(me, interviewId, ct);
+        }
+
+        /// <summary>Scheduled, or recorded as held but with no scorecard yet: it can still be rescheduled, cancelled or marked as no-show.</summary>
+        private static bool IsOpen(Interview interview) =>
+            interview.Status == InterviewStatuses.Scheduled || (interview.Status == InterviewStatuses.Held && interview.Scorecards.Count == 0);
+
         /* ---------------------------------------------------------------- scorecards */
 
         public async Task<InterviewDetailDto> SaveScorecardAsync(int interviewId, int interviewerId, SaveScorecardRequest? request, CancellationToken ct)
@@ -369,7 +407,8 @@ namespace Ats.Api.Logic.Services
             var me = CurrentUserContextHelper.GetRequiredUser();
             var interview = await LoadForChangeAsync(me, interviewId, ct);
             var errors = new ValidationErrors();
-            if (interview.Status is not (InterviewStatuses.Scheduled or InterviewStatuses.Completed)) errors.Add("interview", "This interview was cancelled.");
+            if (interview.Status == InterviewStatuses.Scheduled) errors.Add("interview", "Record the interview status first: was the interview held?");
+            else if (interview.Status is not (InterviewStatuses.Held or InterviewStatuses.Completed)) errors.Add("interview", "This interview was cancelled.");
             if (interview.ScheduledAt.AddMinutes(interview.DurationMin) > AppClock.Now) errors.Add("interview", "Scorecards open when the interview has ended.");
             if (!interview.PanelMembers.Any(p => p.InterviewerId == interviewerId)) errors.Add("interviewerId", "This person is not on the interview panel.");
 
@@ -431,7 +470,7 @@ namespace Ats.Api.Logic.Services
             var complete = interview.PanelMembers.All(p => cards.Any(c => c.InterviewerId == p.InterviewerId));
             if (!complete)
             {
-                interview.Status = InterviewStatuses.Scheduled;
+                interview.Status = InterviewStatuses.Held;
                 interview.Outcome = null;
                 interview.Feedback = null;
                 return;
@@ -467,6 +506,8 @@ namespace Ats.Api.Logic.Services
                 if (string.IsNullOrWhiteSpace(Clean(request.Platform))) errors.Add("platform", "Choose the meeting platform.");
                 else if (Clean(request.Platform)!.Length > InterviewLimits.Platform) errors.Add("platform", "Keep the platform name short.");
                 if (link is null || link.Length < 8) errors.Add("meetingLink", "Paste the meeting link.");
+                else if (!Uri.TryCreate(link, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp) || !uri.Host.Contains('.'))
+                    errors.Add("meetingLink", "Paste the full meeting link, starting with https://");
                 else if (link.Length > InterviewLimits.Link) errors.Add("meetingLink", $"Keep the link under {InterviewLimits.Link} characters.");
             }
             else if (request.Mode == InterviewModes.Offline)
@@ -728,7 +769,7 @@ namespace Ats.Api.Logic.Services
         private static byte DefaultRound(int level, CandidateApplication application)
         {
             var rounds = PipelineIds.RoundsAtLevel(level);
-            if (rounds.Count == 1) return rounds[0];
+            if (rounds.Count == 1 || application.Requisition.HireType != HireTypes.Client) return rounds[0];
             var client = (application.StageId is byte stage && PipelineIds.IsClientStage(stage))
                 || application.Interviews.Any(i => PipelineIds.RoundLevel(i.StageId) == level - 1 && PipelineIds.IsClientStage(i.StageId));
             return client ? rounds[1] : rounds[0];

@@ -7,7 +7,7 @@ using Microsoft.Extensions.Options;
 namespace Ats.Api.Logic.Services
 {
     /// <summary>Stores files in a folder on the API server. Stored names are generated GUIDs, never the user's file name.</summary>
-    public class LocalFileStorageService : IFileStorageService
+    public sealed class LocalFileStorageService : IFileStorageService
     {
         private readonly string _rootPath;
         private readonly ILogger<LocalFileStorageService> _log;

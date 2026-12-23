@@ -11,7 +11,7 @@ namespace Ats.Api.Controllers
     /// <summary>Recruiter KPIs: monthly targets (HR Manager) against actuals.</summary>
     [ApiController]
     [AuthorizeUser]
-    public class KpisController : ControllerBase
+    public sealed class KpisController : ControllerBase
     {
         private readonly ILogger<KpisController> _log;
         private readonly IKpiService _kpiService;

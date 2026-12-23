@@ -12,7 +12,7 @@ namespace Ats.Api.Controllers
     /// <summary>Candidate profiles on a requisition: list, add, edit, attach resume and PAN copy.</summary>
     [ApiController]
     [AuthorizeUser]
-    public class ProfilesController : ControllerBase
+    public sealed class ProfilesController : ControllerBase
     {
         private const long MaxUploadRequestBytes = 1_048_576; // the file itself is limited to 500 KB in Logic
 

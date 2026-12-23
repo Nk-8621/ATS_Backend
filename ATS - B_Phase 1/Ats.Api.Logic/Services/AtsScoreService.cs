@@ -25,7 +25,7 @@ namespace Ats.Api.Logic.Services
     ///   A row picked but not answered within AtsScoring:StuckAfterMinutes is offered again.
     /// - A score is "outdated" when a newer resume is uploaded or the JD is changed after it was requested.
     /// </summary>
-    public class AtsScoreService : IAtsScoreService
+    public sealed class AtsScoreService : IAtsScoreService
     {
         private static readonly char[] SkillSeparators = [',', ';', '\n', '\r', '|', '•'];
         private static readonly string[] OpenStatuses = [AtsScoreStatuses.Pending, AtsScoreStatuses.Processing];

@@ -15,12 +15,25 @@ namespace Ats.Api.Logic.DTO
         public string RecruiterName { get; set; } = string.Empty;
         public int StageId { get; set; }
         public string StageName { get; set; } = string.Empty;
+
+        /// <summary>Client the profile was sent to (Client Submitted and the client rounds).</summary>
+        public string? SubmittedToClient { get; set; }
+
+        /// <summary>The requisition's client, used to prefill the client name.</summary>
+        public string? RequisitionClientName { get; set; }
+
+        /// <summary>True when the requisition is a client hire: only then are Client Submitted and the client rounds offered.</summary>
+        public bool IsClientHire { get; set; }
+
         public List<InterviewDto> Interviews { get; set; } = [];
     }
 
     /// <summary>One interview round of an application.</summary>
     public class InterviewDto
     {
+        /// <summary>Id of the interview, so the screens can open its details page.</summary>
+        public int InterviewId { get; set; }
+
         public int StageId { get; set; }
         public string RoundName { get; set; } = string.Empty;
 

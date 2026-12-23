@@ -15,7 +15,7 @@ namespace Ats.Api.Logic.Services
     /// Candidates across requisitions (recruiters: their own requisitions; HR Manager: all) and the manual
     /// "pushed to KEKA" mark (Phase 1 has no KEKA integration: the recruiter enters the joiner in KEKA and records it here).
     /// </summary>
-    public class CandidateService : ICandidateService
+    public sealed class CandidateService : ICandidateService
     {
         private readonly IApplicationDbContext _context;
         private readonly ILogger<CandidateService> _log;

@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace Ats.Api.Controllers
 {
     [ApiController]
-    public class UsersController : ControllerBase
+    public sealed class UsersController : ControllerBase
     {
         private readonly ILogger<UsersController> _log;
         private readonly IUserService _userService;

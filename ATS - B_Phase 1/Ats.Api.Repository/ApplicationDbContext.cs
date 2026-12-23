@@ -100,12 +100,12 @@ namespace Ats.Api.Repository
             modelBuilder.Entity<Interview>(entity =>
             {
                 // One ACTIVE interview per round (UX_Interviews_ActiveRound); cancelled / no-show rows are history.
-                entity.HasIndex(e => new { e.ApplicationId, e.StageId }, "UX_Interviews_ActiveRound").IsUnique().HasFilter("[Status] IN ('Scheduled', 'Completed')");
+                entity.HasIndex(e => new { e.ApplicationId, e.StageId }, "UX_Interviews_ActiveRound").IsUnique().HasFilter("[Status] IN ('Scheduled', 'Held', 'Completed')");
                 entity.Property(e => e.CreatedOn).HasDefaultValueSql("(SYSUTCDATETIME())");
                 entity.Property(e => e.ContactPhone).IsFixedLength();
                 // Every existing screen (pipeline, profiles, status tracker) sees only the active round.
                 // The Interviews module reads cancelled / no-show rows with IgnoreQueryFilters().
-                entity.HasQueryFilter(e => e.Status == "Scheduled" || e.Status == "Completed");
+                entity.HasQueryFilter(e => e.Status == "Scheduled" || e.Status == "Held" || e.Status == "Completed");
                 entity.HasOne(e => e.Application).WithMany(a => a.Interviews).HasForeignKey(e => e.ApplicationId).OnDelete(DeleteBehavior.Restrict);
                 entity.HasOne(e => e.Stage).WithMany().HasForeignKey(e => e.StageId).OnDelete(DeleteBehavior.Restrict);
             });

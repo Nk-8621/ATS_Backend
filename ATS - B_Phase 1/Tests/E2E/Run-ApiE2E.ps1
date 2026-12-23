@@ -7,7 +7,7 @@
     writes a CSV of the results next to this script.
 
   Test data
-    Creates its own records, all named "E2E Test <run tag>" with example.com emails, on one new requisition titled
+    Creates its own candidates, named "Etoe Test <run tag in letters>" with example.com emails, on one new requisition titled
     "E2E Test <run tag>". Existing demo records are only read. At the end the test requisition is closed.
     One test-only SQL change: it moves the start time of the interviews it booked itself into the past, so scorecards
     can be recorded (scorecards open only after an interview ends). Nothing else is written with SQL.
@@ -93,6 +93,8 @@ function FutureSlot([int]$daysAhead, [int]$hour, [int]$minute) {
 # The same time on the next working day if $t falls on a Sunday.
 function WorkDay([datetime]$t) { while ($t.DayOfWeek -eq 'Sunday') { $t = $t.AddDays(1) }; return $t }
 function IsoLocal([datetime]$t) { return $t.ToString('yyyy-MM-ddTHH:mm:ss') }
+# Candidate names may hold only letters, spaces, dots and hyphens, so digits are spelled as letters (0 = A ... 9 = J).
+function Letters([string]$s) { return -join ($s.ToCharArray() | ForEach-Object { if ($_ -match '\d') { [char](65 + [int][string]$_) } else { $_ } }) }
 
 # Test-only: move an interview this script booked into the past so scorecards open.
 function MoveIntoPast([int]$interviewId, [int]$daysBack) {
@@ -112,7 +114,7 @@ function Scorecard([int]$interviewId, [int]$interviewerId, [string]$recommendati
 
 function NewProfile([int]$reqId, [string]$suffix, $user) {
     $mobile = '9' + $tag.Substring(1) ; $mobile = $mobile.Substring(0, 8) + $suffix
-    $body = @{ fullName = "E2E Test $tag $suffix"; mobile = $mobile; email = "e2e.$tag.$suffix@example.com"; experienceYrs = 4; ctcLpa = 8.5
+    $body = @{ fullName = "Etoe Test $(Letters $tag) $(Letters $suffix)"; mobile = $mobile; email = "e2e.$tag.$suffix@example.com"; experienceYrs = 4; ctcLpa = 8.5
                expectedCtcLpa = 11; noticePeriod = '30 days'; location = 'Hyderabad'; qualification = 'B.Tech'; currentCompany = 'Example Labs'
                sourceId = $sources[0]; relevantExperienceYrs = 3; primarySkills = 'C#, .NET'; secondarySkills = 'SQL'; preferredLocation = 'Hyderabad'; yearOfPassing = 2018 }
     return Call POST "/api/requisitions/$reqId/profiles" $user $body
@@ -124,7 +126,11 @@ function Screen([int]$appId, [int]$call, [int]$screening, [string]$remark, $user
     return Call PUT '/api/SCreenCalling' $user $b
 }
 
-function MoveStage([int[]]$appIds, [int]$stageId, $user) { return Call PATCH '/api/pipeline/stage' $user @{ applicationIds = $appIds; stageId = $stageId } }
+function MoveStage([int[]]$appIds, [int]$stageId, $user, [string]$client = $null) {
+    $b = @{ applicationIds = $appIds; stageId = $stageId }
+    if ($client) { $b.clientName = $client }
+    return Call PATCH '/api/pipeline/stage' $user $b
+}
 
 function Book([int]$appId, [int]$stageId, [datetime]$at, [int[]]$panel, $user, [hashtable]$override = @{}) {
     $types = @{ 4 = 'Technical'; 12 = 'Client'; 5 = 'Managerial'; 13 = 'Client'; 6 = 'HR' }
@@ -147,6 +153,9 @@ $rec = $recs[0]; $otherRec = $recs[1]
 Check 'There is one HR Manager and at least two recruiters' (($hr -gt 0) -and ($recs.Count -ge 2)) "hr=$hr recruiters=$($recs -join ',')"
 Check 'Database is reachable with the configured connection string' ((SqlValue 'SELECT DB_NAME()') -ne $null)
 Check 'Script 12 has run (13 pipeline stages, incl. Client Round 1)' ((SqlValue 'SELECT COUNT(*) FROM dbo.PipelineStages') -eq 13)
+Check 'Script 13 has run (interview status Held allowed)' ((SqlValue "SELECT COUNT(*) FROM sys.check_constraints WHERE name = 'CK_Interviews_Status' AND definition LIKE '%Held%'") -eq 1)
+Check 'Script 14 has run (nobody left at Schedule Interview)' ((SqlValue 'SELECT COUNT(*) FROM dbo.CandidateApplications WHERE StageId = 2') -eq 0)
+Check 'Script 16 has run (CandidateApplications.SubmittedToClient exists)' ((SqlValue "SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'CandidateApplications' AND COLUMN_NAME = 'SubmittedToClient'") -eq 1)
 Check 'Script 11 has run (Candidates.PrimarySkills exists)' ((SqlValue "SELECT COUNT(*) FROM sys.columns WHERE object_id = OBJECT_ID('dbo.Candidates') AND name = 'PrimarySkills'") -eq 1)
 $sources = @((Call GET '/api/candidate-sources' $rec).Data | ForEach-Object { $_.sourceId })
 $panel = @((Call GET '/api/interview-panel' $hr).Data | ForEach-Object { $_.interviewerId })
@@ -179,7 +188,8 @@ Check 'Recruiter candidate list holds only own candidates' (@($candAll | Where-O
 
 # ---------------------------------------------------------------- 2. requisition and JD
 Section 'Requisition and job description'
-$jd = @{ title = "E2E Test $tag"; location = 'Hyderabad'; openings = 2; recruiterUserId = $rec; hireType = 'Internal'
+# A client hire, so Client Submitted and the client rounds can be tested (they are only for client hires, agreed 23 Dec).
+$jd = @{ title = "E2E Test $tag"; location = 'Hyderabad'; openings = 2; recruiterUserId = $rec; hireType = 'Client'; clientName = 'Example Client'
          experienceRequired = '3-6 years'; qualification = 'B.Tech'; budgetRange = '10-14 LPA'; noticePeriod = '30 days'
          keySkills = 'C#, .NET, SQL'; responsibilities = 'Build and maintain services.' }
 $r = Call POST '/api/job-descriptions' $rec (Merge $jd @{ title = '' })
@@ -219,7 +229,7 @@ $row = (Sql 'SELECT a.CallStatusId, a.ScreeningStatusId, a.StageId, c.PrimarySki
 Check 'DB: new application is Not called + Pending, no stage; new fields saved' ($row.CallStatusId -eq 1 -and $row.ScreeningStatusId -eq 1 -and $row.StageId -is [DBNull] -and $row.PrimarySkills -eq 'C#, .NET' -and $row.YearOfPassing -eq 2018) "$($row.CallStatusId)/$($row.ScreeningStatusId)/$($row.StageId)"
 $dup = NewProfile $reqId '01' $rec
 Check 'Same mobile and email again -> 400 (duplicate blocked)' ($dup.Status -eq 400 -and $dup.Text -match 'mobile|email') (ErrText $dup)
-$base = @{ fullName = "E2E Test $tag X"; mobile = '9876501234'; email = "e2e.$tag.x@example.com"; experienceYrs = 2; ctcLpa = 5; sourceId = $sources[0] }
+$base = @{ fullName = "Etoe Test $(Letters $tag) X"; mobile = '9876501234'; email = "e2e.$tag.x@example.com"; experienceYrs = 2; ctcLpa = 5; sourceId = $sources[0] }
 $cases = @(
     @{ n = 'Empty name'; o = @{ fullName = '' }; f = 'fullName' },
     @{ n = 'Mobile with 9 digits'; o = @{ mobile = '987650123' }; f = 'mobile' },
@@ -239,7 +249,7 @@ foreach ($c in $cases) {
     Check "Validation: $($c.n) -> 400 on $($c.f)" ($r.Status -eq 400 -and $r.Text -match $c.f) (ErrText $r)
 }
 Check 'DB: no rows saved by the failed validations' ((SqlValue "SELECT COUNT(*) FROM dbo.Candidates WHERE Email = @e" @{ e = "e2e.$tag.x@example.com" }) -eq 0)
-$edit = @{ fullName = "E2E Test $tag 01"; mobile = $p1.Data.mobile; email = $p1.Data.email; experienceYrs = 4; ctcLpa = 9; expectedCtcLpa = 12; sourceId = $sources[0]; currentCompany = 'Example Labs 2' }
+$edit = @{ fullName = "Etoe Test $(Letters $tag) AB"; mobile = $p1.Data.mobile; email = $p1.Data.email; experienceYrs = 4; ctcLpa = 9; expectedCtcLpa = 12; sourceId = $sources[0]; currentCompany = 'Example Labs 2' }
 $r = Call PUT "/api/requisitions/$reqId/profiles/$cand1" $rec $edit
 Check 'Edit candidate -> 200' ($r.Status -eq 200) (ErrText $r)
 Check 'DB: candidate edit saved' ((SqlValue 'SELECT CurrentCompany FROM dbo.Candidates WHERE CandidateId = @id' @{ id = $cand1 }) -eq 'Example Labs 2')
@@ -281,19 +291,28 @@ Check "Another recruiter cannot update this candidate's screening" ($r.Status -i
 
 # ---------------------------------------------------------------- 5. pipeline moves
 Section 'Interview pipeline moves'
+$stageList = @((Call GET '/api/pipeline/stages' $rec).Data | ForEach-Object { [int]$_.stageId })
+Check 'Schedule Interview is no longer offered (stage list without stage 2)' ($stageList.Count -gt 0 -and $stageList -notcontains 2) ($stageList -join ',')
 $r = MoveStage @($app1) 2 $rec
-Check 'Recruiter moves forward to Schedule Interview -> 200' ($r.Status -eq 200) (ErrText $r)
-$r = MoveStage @($app1) 1 $rec
-Check 'Recruiter cannot move back (400)' ($r.Status -eq 400) "got $($r.Status)"
-$r = MoveStage @($app1) 1 $hr
-Check 'HR Manager can move back -> 200' ($r.Status -eq 200) (ErrText $r)
-$null = MoveStage @($app1) 2 $rec
+Check 'Moving to the retired Schedule Interview stage -> 400' ($r.Status -eq 400) "got $($r.Status)"
+$r = MoveStage @($app1) 4 $rec
+Check 'Recruiter cannot skip stages (Shortlisted -> Round 1) -> 400' ($r.Status -eq 400) "got $($r.Status)"
+$r = MoveStage @($app1) 4 $hr
+Check 'HR Manager cannot skip stages either -> 400' ($r.Status -eq 400) "got $($r.Status)"
 $r = MoveStage @($app3) 3 $rec
-Check 'Move to Interview Scheduled -> 200' ($r.Status -eq 200) (ErrText $r)
-$r = MoveStage @($app3) 11 $rec
-Check 'Recruiter cannot switch Interview Scheduled -> Client Submitted (pair)' ($r.Status -eq 400) "got $($r.Status)"
+Check 'Shortlisted -> Interview Schedule by hand, no date needed -> 200' ($r.Status -eq 200) (ErrText $r)
+Check 'DB: stage 3 is now named Interview Schedule (script 15)' ((SqlValue 'SELECT Name FROM dbo.PipelineStages WHERE StageId = 3') -eq 'Interview Schedule')
+$r = MoveStage @($app3) 4 $rec
+Check 'Round 1 by hand before Round 1 is booked -> 400' ($r.Status -eq 400) "got $($r.Status)"
+$r = MoveStage @($app3) 11 $rec 'Wipro'
+Check 'Recruiter cannot switch Interview Schedule -> Client Submitted (pair)' ($r.Status -eq 400) "got $($r.Status)"
 $r = MoveStage @($app3) 11 $hr
-Check 'HR Manager can switch the pair -> 200' ($r.Status -eq 200) (ErrText $r)
+Check 'Client Submitted without a client name -> 400' ($r.Status -eq 400 -and (ErrText $r) -match 'client') (ErrText $r)
+$r = MoveStage @($app3) 11 $hr '@@@'
+Check "Client Submitted with client name '@@@' -> 400" ($r.Status -eq 400) "got $($r.Status)"
+$r = MoveStage @($app3) 11 $hr 'Wipro'
+Check 'HR Manager can switch the pair (client Wipro) -> 200' ($r.Status -eq 200) (ErrText $r)
+Check 'DB: client name saved on the application' ((SqlValue 'SELECT SubmittedToClient FROM dbo.CandidateApplications WHERE ApplicationId = @id' @{ id = $app3 }) -eq 'Wipro')
 $r = MoveStage @($app2) 2 $rec
 Check 'Candidate rejected at screening is not in the pipeline (404/400)' ($r.Status -in 400, 404) "got $($r.Status)"
 $r = MoveStage @($app1) 99 $rec
@@ -325,9 +344,21 @@ Check 'Book Round 1 (Technical, 2 panel members) -> 201' ($r.Status -in 200, 201
 $iv1 = [int]$r.Data.interviewId
 $row = (Sql 'SELECT i.Status, i.StageId, (SELECT COUNT(*) FROM dbo.InterviewPanelMembers p WHERE p.InterviewId = i.InterviewId) AS Panel FROM dbo.Interviews i WHERE i.InterviewId = @id' @{ id = $iv1 }).Rows[0]
 Check 'DB: interview saved as Scheduled, Round 1, 2 panel members' ($row.Status -eq 'Scheduled' -and $row.StageId -eq 4 -and $row.Panel -eq 2) "$($row.Status) $($row.StageId) $($row.Panel)"
-Check 'DB: candidate moved to Interview Scheduled' ((SqlValue 'SELECT StageId FROM dbo.CandidateApplications WHERE ApplicationId = @id' @{ id = $app1 }) -eq 3)
+Check 'DB: booking Round 1 moved the candidate to stage Round 1' ((SqlValue 'SELECT StageId FROM dbo.CandidateApplications WHERE ApplicationId = @id' @{ id = $app1 }) -eq 4)
+$r = MoveStage @($app1) 1 $rec
+Check 'Recruiter cannot move back (400)' ($r.Status -eq 400) "got $($r.Status)"
+$r = MoveStage @($app1) 1 $hr
+Check 'HR Manager can move back -> 200' ($r.Status -eq 200) (ErrText $r)
+Check 'DB: moving back cancelled the booked Round 1 (reason "Stage changed by HR Manager")' ((SqlValue "SELECT Status + '|' + ISNULL(CancelReason, '') FROM dbo.Interviews WHERE InterviewId = @id" @{ id = $iv1 }) -eq 'Cancelled|Stage changed by HR Manager')
+$null = MoveStage @($app1) 3 $rec
+$r = Book $app1 4 $slot $panel[0..1] $rec
+Check 'Round 1 booked again after the move back -> 201' ($r.Status -in 200, 201) (ErrText $r)
+$iv1 = [int]$r.Data.interviewId
+Check 'DB: candidate 01 back at Round 1' ((SqlValue 'SELECT StageId FROM dbo.CandidateApplications WHERE ApplicationId = @id' @{ id = $app1 }) -eq 4)
 $r = Book $app1 12 (WorkDay $slot.AddDays(1)) $panel[0..1] $rec
 Check 'Client Round 1 when Round 1 is booked -> 400 (one round per step)' ($r.Status -eq 400) "got $($r.Status)"
+$sch4 = @((Call GET '/api/interviews/schedulable' $rec).Data | Where-Object { $_.applicationId -eq $app4 })
+Check 'Shortlisted candidate is offered for Round 1 straight away' ($sch4.Count -eq 1)
 $r = Book $app4 4 $slot $panel[0..1] $rec
 Check 'Panel clash at the same time -> 400' ($r.Status -eq 400) "got $($r.Status)"
 $r = Call POST "/api/interviews/$iv1/reschedule" $rec @{ scheduledAt = (IsoLocal (WorkDay $slot.AddDays(1))); durationMin = 45; reason = 'Candidate requested' }
@@ -339,10 +370,19 @@ $r = Scorecard $iv1 $panel[0] 'Selected' $rec
 Check 'Scorecard before the interview ends -> 400' ($r.Status -eq 400) "got $($r.Status)"
 $r = Call POST "/api/interviews/$iv1/cancel" $rec @{ reason = 'Candidate did not join'; noShow = $true }
 Check 'No-show before the start time -> 400' ($r.Status -eq 400) "got $($r.Status)"
+$r = Call POST "/api/interviews/$iv1/held" $rec @{}
+Check 'Record as held before the start time -> 400' ($r.Status -eq 400) "got $($r.Status)"
 
 # ---------------------------------------------------------------- 7. feedback and round results
 Section 'Feedback (scorecards)'
 MoveIntoPast $iv1 2
+$r = Scorecard $iv1 $panel[0] 'Further round' $rec
+Check 'Scorecard before the interview is recorded as held -> 400 (no assuming it took place)' ($r.Status -eq 400 -and (ErrText $r) -match 'held') (ErrText $r)
+$r = Call POST "/api/interviews/$iv1/held" $rec @{}
+Check 'Record the interview as held -> 200' ($r.Status -eq 200) (ErrText $r)
+Check 'DB: interview status Held' ((SqlValue 'SELECT Status FROM dbo.Interviews WHERE InterviewId = @id' @{ id = $iv1 }) -eq 'Held')
+$r = Call POST "/api/interviews/$iv1/held" $rec @{}
+Check 'Record as held a second time -> 400' ($r.Status -eq 400) "got $($r.Status)"
 $r = Scorecard $iv1 $panel[0] 'Further round' $rec @{ overallRating = 6 }
 Check 'Overall rating 6 -> 400' ($r.Status -eq 400) "got $($r.Status)"
 $r = Scorecard $iv1 $panel[0] 'Further round' $rec @{ comments = 'Too short' }
@@ -355,7 +395,7 @@ $r = Scorecard $iv1 999999 'Further round' $rec
 Check 'Scorecard for someone not on the panel -> 400/404' ($r.Status -in 400, 404) "got $($r.Status)"
 $r = Scorecard $iv1 $panel[0] 'Further round' $rec
 Check 'First panel scorecard -> 200' ($r.Status -eq 200) (ErrText $r)
-Check 'DB: interview not completed until every scorecard is in' ((SqlValue 'SELECT Status FROM dbo.Interviews WHERE InterviewId = @id' @{ id = $iv1 }) -eq 'Scheduled')
+Check 'DB: interview not completed until every scorecard is in' ((SqlValue 'SELECT Status FROM dbo.Interviews WHERE InterviewId = @id' @{ id = $iv1 }) -eq 'Held')
 $r = Call POST "/api/interviews/$iv1/reschedule" $rec @{ scheduledAt = (IsoLocal (WorkDay $slot.AddDays(3))); durationMin = 45; reason = 'Candidate requested' }
 Check 'Reschedule after a scorecard -> 400' ($r.Status -eq 400) "got $($r.Status)"
 $r = Call POST "/api/interviews/$iv1/cancel" $rec @{ reason = 'Candidate unavailable'; noShow = $false }
@@ -364,6 +404,7 @@ $r = Scorecard $iv1 $panel[1] 'Further round' $rec
 Check 'Second panel scorecard -> 200' ($r.Status -eq 200) (ErrText $r)
 $row = (Sql 'SELECT Status, Outcome FROM dbo.Interviews WHERE InterviewId = @id' @{ id = $iv1 }).Rows[0]
 Check 'DB: interview Completed with result Further round' ($row.Status -eq 'Completed' -and $row.Outcome -eq 'Further round') "$($row.Status) $($row.Outcome)"
+Check 'DB: candidate stays at Round 1 when the round completes (until Round 2 is booked)' ((SqlValue 'SELECT StageId FROM dbo.CandidateApplications WHERE ApplicationId = @id' @{ id = $app1 }) -eq 4)
 Check 'DB: one scorecard per panel member' ((SqlValue 'SELECT COUNT(*) FROM dbo.InterviewScorecards WHERE InterviewId = @id' @{ id = $iv1 }) -eq 2)
 
 # ---------------------------------------------------------------- 8. cancel, pair rounds, panel rejection
@@ -371,14 +412,17 @@ Section 'Cancel, client rounds and panel rejection'
 $r = Book $app1 5 (WorkDay $slot.AddDays(4)) $panel[0..1] $rec
 Check 'Round 2 after Round 1 is completed -> 201' ($r.Status -in 200, 201) (ErrText $r)
 $iv2 = [int]$r.Data.interviewId
+Check 'DB: booking Round 2 moved the candidate to stage Round 2' ((SqlValue 'SELECT StageId FROM dbo.CandidateApplications WHERE ApplicationId = @id' @{ id = $app1 }) -eq 5)
 $r = Call POST "/api/interviews/$iv2/cancel" $rec @{ reason = 'Interviewer unavailable'; noShow = $false }
 Check 'Cancel Round 2 with a reason -> 200' ($r.Status -eq 200) (ErrText $r)
 Check 'DB: Round 2 Cancelled' ((SqlValue 'SELECT Status FROM dbo.Interviews WHERE InterviewId = @id' @{ id = $iv2 }) -eq 'Cancelled')
 $r = Book $app1 13 (WorkDay $slot.AddDays(5)) $panel[0..1] $rec
 Check 'After cancelling Round 2, Client Round 2 can be booked instead -> 201' ($r.Status -in 200, 201) (ErrText $r)
 $iv3 = [int]$r.Data.interviewId
+Check 'DB: candidate switched to stage Client Round 2 with that booking' ((SqlValue 'SELECT StageId FROM dbo.CandidateApplications WHERE ApplicationId = @id' @{ id = $app1 }) -eq 13)
 Check 'DB: Client Round 2 saved with round type Client' ((SqlValue 'SELECT RoundType FROM dbo.Interviews WHERE InterviewId = @id' @{ id = $iv3 }) -eq 'Client')
 MoveIntoPast $iv3 1
+$null = Call POST "/api/interviews/$iv3/held" $rec @{}
 $null = Scorecard $iv3 $panel[0] 'Rejected' $rec
 $r = Scorecard $iv3 $panel[1] 'On hold' $rec
 Check 'Both Client Round 2 scorecards saved' ($r.Status -eq 200) (ErrText $r)
@@ -401,18 +445,53 @@ $r = Book $app4 4 (WorkDay $slot.AddDays(7)) $panel[0..1] $rec
 $iv4 = [int]$r.Data.interviewId
 Check 'Candidate 04: Round 1 booked' ($r.Status -in 200, 201) (ErrText $r)
 MoveIntoPast $iv4 3
+$null = Call POST "/api/interviews/$iv4/held" $rec @{}
 $null = Scorecard $iv4 $panel[0] 'Selected' $rec
 $null = Scorecard $iv4 $panel[1] 'Selected' $rec
 Check 'DB: Round 1 Completed with result Selected' ((SqlValue 'SELECT Outcome FROM dbo.Interviews WHERE InterviewId = @id' @{ id = $iv4 }) -eq 'Selected')
+$r = MoveStage @($app4) 7 $rec
+Check 'Round 1 selected, but Selected is refused until Round 2 and HR Round (every round is mandatory)' ($r.Status -eq 400) "got $($r.Status)"
+$r = MoveStage @($app4) 4 $rec
+Check 'Candidate 04 is at Round 1 (moved when Round 1 was booked) -> 200' ($r.Status -eq 200) (ErrText $r)
+$r = MoveStage @($app4) 5 $rec
+Check 'Round 2 by hand before Round 2 is booked -> 400' ($r.Status -eq 400 -and (ErrText $r) -match 'booked') (ErrText $r)
+# Round 2 and HR Round: book, hold, give feedback, then move the stage.
+foreach ($round in @(@{ s = 5; days = 8; back = 2 }, @{ s = 6; days = 9; back = 1 })) {
+    $r = Book $app4 $round.s (WorkDay $slot.AddDays($round.days)) $panel[0..1] $rec
+    $ivx = [int]$r.Data.interviewId
+    Check "Candidate 04: stage $($round.s) round booked" ($r.Status -in 200, 201) (ErrText $r)
+    MoveIntoPast $ivx $round.back
+    $null = Call POST "/api/interviews/$ivx/held" $rec @{}
+    $null = Scorecard $ivx $panel[0] 'Selected' $rec
+    $null = Scorecard $ivx $panel[1] 'Selected' $rec
+    Check "DB: candidate 04 moved to stage $($round.s) when that round was booked" ((SqlValue 'SELECT StageId FROM dbo.CandidateApplications WHERE ApplicationId = @id' @{ id = $app4 }) -eq $round.s)
+}
 foreach ($s in 7, 8, 9) {
     $r = MoveStage @($app4) $s $rec
     Check "Move candidate 04 to stage $s -> 200" ($r.Status -eq 200) (ErrText $r)
 }
 $r = Call POST "/api/applications/$app4/keka-pushed" $rec
 Check 'Record KEKA entry for a joiner -> 200' ($r.Status -eq 200) (ErrText $r)
+$r = MoveStage @($app4) 4 $hr
+Check 'HR Manager cannot move a candidate back below completed rounds -> 400' ($r.Status -eq 400 -and (ErrText $r) -match 'completed') (ErrText $r)
 Check 'DB: KEKA entry date saved' (-not ((SqlValue 'SELECT KekaPushedOn FROM dbo.CandidateApplications WHERE ApplicationId = @id' @{ id = $app4 }) -is [DBNull]))
 $r = Call PUT "/api/requisitions/$reqId" $rec @{ title = "E2E Test $tag"; location = 'Bengaluru'; openings = 0 }
 Check 'Openings below the number joined -> 400' ($r.Status -eq 400) "got $($r.Status)"
+# Rejecting a candidate cancels their open interviews (agreed 23 Dec). Candidate 03 is at Client Submitted (client Wipro).
+$r = Book $app3 12 (WorkDay $slot.AddDays(13)) $panel[0..1] $rec
+$ivRej = [int]$r.Data.interviewId
+Check 'Candidate 03: Client Round 1 booked (client-hire requisition)' ($r.Status -in 200, 201) (ErrText $r)
+Check 'DB: candidate 03 moved to Client Round 1 when it was booked' ((SqlValue 'SELECT StageId FROM dbo.CandidateApplications WHERE ApplicationId = @id' @{ id = $app3 }) -eq 12)
+$r = MoveStage @($app3) 11 $hr 'Wipro'
+Check 'HR Manager moves candidate 03 back to Client Submitted -> 200' ($r.Status -eq 200) (ErrText $r)
+Check 'DB: the open Client Round 1 was cancelled; client still Wipro' ((SqlValue "SELECT i.Status + '|' + a.SubmittedToClient FROM dbo.Interviews i JOIN dbo.CandidateApplications a ON a.ApplicationId = i.ApplicationId WHERE i.InterviewId = @id" @{ id = $ivRej }) -eq 'Cancelled|Wipro')
+$r = Book $app3 12 (WorkDay $slot.AddDays(14)) $panel[0..1] $rec
+$ivRej = [int]$r.Data.interviewId
+Check 'Client Round 1 booked again -> 201' ($r.Status -in 200, 201) (ErrText $r)
+$r = MoveStage @($app3) 10 $rec
+Check 'Reject candidate 03 while Client Round 1 is booked -> 200' ($r.Status -eq 200) (ErrText $r)
+Check 'DB: the booked Client Round 1 was cancelled with reason "Candidate rejected"' ((SqlValue "SELECT Status + '|' + ISNULL(CancelReason, '') FROM dbo.Interviews WHERE InterviewId = @id" @{ id = $ivRej }) -eq 'Cancelled|Candidate rejected')
+Check 'DB: the cancellation is in the interview history' ((SqlValue "SELECT COUNT(*) FROM dbo.InterviewEvents WHERE InterviewId = @id AND EventType = 'Cancelled'" @{ id = $ivRej }) -eq 1)
 
 # ---------------------------------------------------------------- 10. dashboard, reports, KPIs vs database
 Section 'Dashboard, reports and KPIs'
@@ -451,4 +530,4 @@ $csv = Join-Path $outDir "results-$tag.csv"
 $results | Export-Csv -NoTypeInformation -Path $csv -Encoding UTF8
 Write-Host ''
 Write-Host "Run $tag finished: $pass passed, $fail failed. Results: $csv" -ForegroundColor Yellow
-Write-Host "Test requisition id $reqId (closed). Test candidates are named 'E2E Test $tag ..'." -ForegroundColor Yellow
+Write-Host "Test requisition id $reqId (closed). Test candidates are named 'Etoe Test $(Letters $tag) ..'." -ForegroundColor Yellow

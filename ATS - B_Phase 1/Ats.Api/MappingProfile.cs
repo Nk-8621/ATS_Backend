@@ -84,6 +84,8 @@ namespace Ats.Api
                 .ForMember(d => d.Title, o => o.MapFrom(s => s.Requisition.Title))
                 .ForMember(d => d.RecruiterUserId, o => o.MapFrom(s => s.Requisition.RecruiterUserId))
                 .ForMember(d => d.RecruiterName, o => o.MapFrom(s => s.Requisition.Recruiter != null ? s.Requisition.Recruiter.FullName : string.Empty))
+                .ForMember(d => d.RequisitionClientName, o => o.MapFrom(s => s.Requisition.ClientName))
+                .ForMember(d => d.IsClientHire, o => o.MapFrom(s => s.Requisition.HireType == HireTypes.Client))
                 .ForMember(d => d.StageId, o => o.MapFrom(s => s.StageId != null ? (int)s.StageId : 1))
                 .ForMember(d => d.StageName, o => o.MapFrom(s => s.PipelineStage != null ? s.PipelineStage.Name : "Shortlisted"))
                 .ForMember(d => d.Interviews, o => o.MapFrom(s => s.Interviews.OrderBy(i => i.Stage != null ? i.Stage.SortOrder : i.StageId).ThenBy(i => i.StageId)));

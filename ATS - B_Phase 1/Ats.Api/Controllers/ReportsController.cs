@@ -1,5 +1,6 @@
 using Ats.Api.AttributeFilters;
 using Ats.Api.Logic.Abstractions;
+using Ats.Api.Logic.CustomExceptions;
 using Ats.Api.Logic.DTO;
 using Ats.Api.Logic.Extensions;
 using Ats.Api.Logic.Responses;
@@ -10,7 +11,7 @@ namespace Ats.Api.Controllers
     /// <summary>Dashboard and reports.</summary>
     [ApiController]
     [AuthorizeUser]
-    public class ReportsController : ControllerBase
+    public sealed class ReportsController : ControllerBase
     {
         private readonly ILogger<ReportsController> _log;
         private readonly IReportService _reportService;
@@ -44,7 +45,15 @@ namespace Ats.Api.Controllers
         [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
         public async Task<IActionResult> GetReport([FromQuery] DateOnly? from, [FromQuery] DateOnly? to, [FromQuery] int? recruiterUserId, CancellationToken ct)
         {
-            try { return Ok(await _reportService.GetReportAsync(from, to, recruiterUserId, ct)); }
+            try
+            {
+                // A date that cannot be read (e.g. "notadate") is refused instead of silently using the default period.
+                var badDates = new[] { "from", "to" }
+                    .Where(k => ModelState.TryGetValue(k, out var entry) && entry.Errors.Count > 0)
+                    .ToDictionary(k => k, k => new[] { "Enter a valid date (yyyy-mm-dd)." });
+                if (badDates.Count > 0) throw new ValidationFailedException(badDates);
+                return Ok(await _reportService.GetReportAsync(from, to, recruiterUserId, ct));
+            }
             catch (Exception ex) { return _log.CreateHttpException("Error in GetReport API", ex); }
         }
     }

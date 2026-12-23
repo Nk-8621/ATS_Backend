@@ -11,7 +11,7 @@ namespace Ats.Api.Logic.Services
     /// Add candidate → "Extract details": reads the chosen resume (PDF or DOCX, same checks as a resume upload)
     /// and returns the details it can find. Nothing is saved; the resume is uploaded with the profile as before.
     /// </summary>
-    public class ResumeExtractService : IResumeExtractService
+    public sealed class ResumeExtractService : IResumeExtractService
     {
         private readonly ILogger<ResumeExtractService> _log;
 

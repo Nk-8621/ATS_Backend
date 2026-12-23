@@ -3,6 +3,8 @@ namespace Ats.Api.Logic.Common.Constants
     public static class InterviewStatuses
     {
         public const string Scheduled = "Scheduled";
+        /// <summary>The recruiter or HR Manager recorded that the interview took place; scorecards can now be added (13_interview_held.sql).</summary>
+        public const string Held = "Held";
         public const string Completed = "Completed";
         public const string Cancelled = "Cancelled";
         public const string NoShow = "NoShow";
@@ -33,6 +35,7 @@ namespace Ats.Api.Logic.Common.Constants
         public const string Scheduled = "Scheduled";
         public const string Rescheduled = "Rescheduled";
         public const string Edited = "Edited";
+        public const string Held = "Held";
         public const string Cancelled = "Cancelled";
         public const string NoShow = "NoShow";
         public const string Feedback = "Feedback";

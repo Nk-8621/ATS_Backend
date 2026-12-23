@@ -22,7 +22,7 @@ namespace Ats.Api.Logic.Services
     /// - Every create, status change and reassign writes an AuditLog row in the same transaction.
     /// - Start date = the day it is created; End date = the day it is Closed (cleared if reopened).
     /// </summary>
-    public class RequisitionService : IRequisitionService
+    public sealed class RequisitionService : IRequisitionService
     {
         private readonly IApplicationDbContext _context;
         private readonly ILogger<RequisitionService> _log;
@@ -117,9 +117,11 @@ namespace Ats.Api.Logic.Services
 
             if (title.Length == 0) errors.Add("title", "Enter the role name.");
             else if (title.Length > RequisitionLimits.TitleMax) errors.Add("title", $"Keep the role name under {RequisitionLimits.TitleMax} characters.");
+            else if (TextRules.Problem(title, TextKind.Text) is { } titleProblem) errors.Add("title", titleProblem);
 
             if (location.Length == 0) errors.Add("location", "Enter the location.");
             else if (location.Length > RequisitionLimits.LocationMax) errors.Add("location", $"Keep the location under {RequisitionLimits.LocationMax} characters.");
+            else if (TextRules.Problem(location, TextKind.Location) is { } locationProblem) errors.Add("location", locationProblem);
 
             if (request.Openings is null) errors.Add("openings", "Enter the number of openings.");
             else if (request.Openings < RequisitionLimits.OpeningsMin || request.Openings > RequisitionLimits.OpeningsMax)
@@ -275,8 +277,10 @@ namespace Ats.Api.Logic.Services
             var location = request.Location?.Trim() ?? string.Empty;
             if (title.Length == 0) errors.Add("title", "Enter the role name.");
             else if (title.Length > RequisitionLimits.TitleMax) errors.Add("title", $"Keep the role name under {RequisitionLimits.TitleMax} characters.");
+            else if (TextRules.Problem(title, TextKind.Text) is { } titleProblem) errors.Add("title", titleProblem);
             if (location.Length == 0) errors.Add("location", "Enter the location.");
             else if (location.Length > RequisitionLimits.LocationMax) errors.Add("location", $"Keep the location under {RequisitionLimits.LocationMax} characters.");
+            else if (TextRules.Problem(location, TextKind.Location) is { } locationProblem) errors.Add("location", locationProblem);
             if (request.Openings is null) errors.Add("openings", "Enter the number of openings.");
             else if (request.Openings < RequisitionLimits.OpeningsMin || request.Openings > RequisitionLimits.OpeningsMax)
                 errors.Add("openings", $"Openings must be between {RequisitionLimits.OpeningsMin} and {RequisitionLimits.OpeningsMax}.");

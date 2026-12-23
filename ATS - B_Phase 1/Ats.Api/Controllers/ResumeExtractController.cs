@@ -10,7 +10,7 @@ namespace Ats.Api.Controllers
     /// <summary>Reads candidate details from a resume for the Add candidate form (nothing is saved).</summary>
     [ApiController]
     [AuthorizeUser]
-    public class ResumeExtractController : ControllerBase
+    public sealed class ResumeExtractController : ControllerBase
     {
         private const long MaxUploadRequestBytes = 1_048_576; // the file itself is limited to 500 KB in Logic
         private readonly ILogger<ResumeExtractController> _log;

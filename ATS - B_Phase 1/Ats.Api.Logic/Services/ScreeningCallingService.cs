@@ -15,7 +15,7 @@ using System.Threading.Tasks;
 
 namespace Ats.Api.Logic.Services
 {
-    public class ScreeningCallingService : IScrenningCalling
+    public sealed class ScreeningCallingService : IScreeningCallingService
     {
         private readonly IApplicationDbContext _context;
         private readonly ILogger<ScreeningCallingService> _log;
@@ -25,7 +25,7 @@ namespace Ats.Api.Logic.Services
             _context = context;
             _log = log;
         }
-        public async Task<List<ScreeningResponseDto>> GetScrenningDetailsAsync(int? requisitionId, int? recruiterUserId, CancellationToken ct)
+        public async Task<List<ScreeningResponseDto>> GetScreeningDetailsAsync(int? requisitionId, int? recruiterUserId, CancellationToken ct)
         {
             var me = CurrentUserContextHelper.GetRequiredUser();
             if (!me.IsRecruiter && !me.IsHrManager)
@@ -77,7 +77,7 @@ namespace Ats.Api.Logic.Services
 
             return result;
         }
-        public async Task<bool> UpdateScrenningAsync(
+        public async Task<bool> UpdateScreeningAsync(
             UpdateScreeningRequestDto request,
             CancellationToken ct)
         {
@@ -114,6 +114,8 @@ namespace Ats.Api.Logic.Services
                     rules.Add("screeningStatusId", "Shortlist after a connected call (Connected or Interested).");
                 if (request.CallStatusId == 4 && request.CallbackAt is null)
                     rules.Add("callbackAt", "Choose when to call back.");
+                if (request.Remark is not null && request.Remark.Trim().Length > 1000)
+                    rules.Add("remark", "Keep the remark under 1000 characters.");
                 rules.ThrowIfAny();
             }
 
@@ -229,6 +231,9 @@ namespace Ats.Api.Logic.Services
                 });
 
                 application.StageId = newStageId;
+                // Rejected: any open interviews are cancelled too (agreed 23 Dec).
+                if (newStageId == PipelineIds.StageRejected)
+                    await OpenInterviews.CancelAsync(_context, [application.ApplicationId], PipelineMessages.CandidateRejected, me.UserId, ct);
             }
             // Remarks are the call history: an empty remark adds nothing and never deletes earlier remarks,
             // and the same text as the latest remark is not stored a second time.

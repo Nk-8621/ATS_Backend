@@ -11,7 +11,7 @@ namespace Ats.Api.Controllers
     /// <summary>"Generate ATS score" for recruiters and the HR Manager. Scores are shown with each profile.</summary>
     [ApiController]
     [AuthorizeUser]
-    public class AtsScoresController : ControllerBase
+    public sealed class AtsScoresController : ControllerBase
     {
         private readonly ILogger<AtsScoresController> _log;
         private readonly IAtsScoreService _atsScoreService;

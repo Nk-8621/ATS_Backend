@@ -9,7 +9,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Ats.Api.Logic.Services
 {
-    public class UserService : IUserService
+    public sealed class UserService : IUserService
     {
         private readonly IApplicationDbContext _context;
         private readonly IMapper _mapper;

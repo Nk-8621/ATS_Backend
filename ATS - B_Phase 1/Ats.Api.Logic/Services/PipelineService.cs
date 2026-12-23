@@ -22,7 +22,7 @@ namespace Ats.Api.Logic.Services
     ///   Every change is logged in StatusHistory. A candidate still "Not called" is marked Connected (as in the prototype).
     /// - Round 1, Round 2 and HR Round have an interview date/time (India time) and feedback, one per round.
     /// </summary>
-    public class PipelineService : IPipelineService
+    public sealed class PipelineService : IPipelineService
     {
         private readonly IApplicationDbContext _context;
         private readonly ILogger<PipelineService> _log;
@@ -58,9 +58,41 @@ namespace Ats.Api.Logic.Services
         public async Task<List<PipelineStageDto>> GetStagesAsync(CancellationToken ct)
         {
             CurrentUserContextHelper.GetRequiredUser();
-            var stages = await _context.PipelineStages.OrderBy(s => s.SortOrder).ThenBy(s => s.StageId).ToListAsync(ct);
+            // Schedule Interview is retired (23 Dec); the row stays for older history but is no longer offered.
+            var stages = await _context.PipelineStages
+                .Where(s => s.StageId != PipelineIds.StageScheduleInterview)
+                .OrderBy(s => s.SortOrder).ThenBy(s => s.StageId).ToListAsync(ct);
             return _mapper.Map<List<PipelineStageDto>>(stages);
         }
+
+        /// <summary>
+        /// Why a forward move to this stage is not allowed yet, or null: a round stage only once that round is booked;
+        /// Selected only after the HR Round. Interview Schedule / Client Submitted are chosen by hand from Shortlisted (no date).
+        /// Back moves (the HR Manager's corrections) and Rejected are not affected.
+        /// </summary>
+        private static string? InterviewStageBlock(CandidateApplication application, PipelineStage to)
+        {
+            if (application.StageId == to.StageId || to.StageId == PipelineIds.StageRejected) return null;
+            // Back moves are the HR Manager's corrections; reopening a Rejected candidate is checked like a forward move.
+            if (application.PipelineStage is not null && to.SortOrder < application.PipelineStage.SortOrder
+                && application.StageId != PipelineIds.StageRejected) return null;
+            bool Completed(byte stageId) => application.Interviews.Any(i => i.StageId == stageId && i.Status == InterviewStatuses.Completed);
+            // Booking a round moves the candidate to it; by hand only when that round is already booked (corrections).
+            if (PipelineIds.RoundLevel(to.StageId) > 0 && !application.Interviews.Any(i => i.StageId == to.StageId))
+                return $"{to.Name} is set when that round is booked. Use Schedule {to.Name}.";
+            if (to.StageId is PipelineIds.StageSelected or PipelineIds.StageOffered or PipelineIds.StageJoined && !Completed(PipelineIds.StageHrRound))
+                return "Selected can be chosen once the HR Round is held and all its feedback is in.";
+            return null;
+        }
+
+        /// <summary>A step back (Rejected counts as last, so leaving it is one) or a switch to the paired stage.</summary>
+        private static bool IsCorrection(CandidateApplication application, PipelineStage to) =>
+            application.PipelineStage is not null && application.StageId != to.StageId
+            && (to.SortOrder < application.PipelineStage.SortOrder || PipelineIds.Sibling(application.StageId!.Value) == to.StageId);
+
+        /// <summary>True when an interview round comes after the new stage: a later step, or the other round of the same step.</summary>
+        private static bool IsAfter(PipelineStage round, PipelineStage to) =>
+            round.SortOrder > to.SortOrder || (round.SortOrder == to.SortOrder && round.StageId != to.StageId);
 
         public async Task<List<PipelineItemDto>> UpdateStageAsync(UpdatePipelineStageRequest? request, CancellationToken ct)
         {
@@ -78,13 +110,22 @@ namespace Ats.Api.Logic.Services
                 stage = await _context.PipelineStages.FirstOrDefaultAsync(s => s.StageId == request.StageId, ct);
                 if (stage is null) errors.Add("stageId", "Choose a valid stage.");
             }
+            // Client Submitted needs the client the profile is sent to (agreed 23 Dec).
+            var clientName = request?.ClientName?.Trim();
+            if (stage?.StageId == PipelineIds.StageClientSubmitted)
+            {
+                if (string.IsNullOrEmpty(clientName)) errors.Add("clientName", "Enter the client the profile is sent to.");
+                else if (clientName.Length > PipelineLimits.ClientNameMax) errors.Add("clientName", $"Keep the client name under {PipelineLimits.ClientNameMax} characters.");
+                else if (TextRules.Problem(clientName, TextKind.Text) is { } clientProblem) errors.Add("clientName", clientProblem);
+            }
             errors.ThrowIfAny();
 
             var applications = await _context.CandidateApplications
                 .AsTracking()
                 .Include(a => a.PipelineStage)
                 .Include(a => a.Candidate)
-                .Include(a => a.Interviews)
+                .Include(a => a.Requisition)
+                .Include(a => a.Interviews).ThenInclude(i => i.Scorecards)
                 .Where(a => ids.Contains(a.ApplicationId) && a.IsActive && a.ScreeningStatusId == PipelineIds.ScreeningShortlisted
                          && !a.Requisition.IsDeleted
                          && (me.IsHrManager || a.Requisition.RecruiterUserId == me.UserId))
@@ -94,6 +135,17 @@ namespace Ats.Api.Logic.Services
                 throw new DataNotFoundException("One or more selected candidates were not found in your pipeline. Refresh and try again.");
             }
 
+            // Client Submitted and the client rounds only for client-hire requisitions, for everyone (agreed 23 Dec).
+            if (PipelineIds.IsClientStage(stage!.StageId))
+            {
+                var inHouse = applications.Where(a => a.Requisition.HireType != HireTypes.Client).Select(a => a.Candidate.FullName).ToList();
+                if (inHouse.Count > 0)
+                {
+                    var hireErr = new ValidationErrors();
+                    hireErr.Add("stageId", $"{PipelineMessages.ClientHireOnly} Not moved to {stage.Name}: {string.Join(", ", inHouse)}.");
+                    hireErr.ThrowIfAny();
+                }
+            }
             // Rejected by an interview panel: the journey ends, so the only move left is to Rejected (for everyone).
             if (stage!.StageId != PipelineIds.StageRejected)
             {
@@ -108,6 +160,25 @@ namespace Ats.Api.Logic.Services
                         $"Rejected by an interview panel, so they can only be moved to Rejected. Not moved to {stage.Name}: {string.Join(", ", panelRejected)}.");
                     rejectedErr.ThrowIfAny();
                 }
+            }
+            // One stage at a time, for everyone (the HR Manager included): no skipping stages. Rejected is always allowed.
+            var skipped = applications
+                .Where(a => PipelineIds.IsForwardSkip(a.StageId, a.PipelineStage?.SortOrder, stage!.StageId, stage.SortOrder))
+                .Select(a => $"{a.Candidate.FullName} ({a.PipelineStage?.Name ?? "not in the pipeline"})")
+                .ToList();
+            if (skipped.Count > 0)
+            {
+                var skipErr = new ValidationErrors();
+                skipErr.Add("stageId", $"Move one stage at a time, or to Rejected. Not moved to {stage!.Name}: {string.Join(", ", skipped)}.");
+                skipErr.ThrowIfAny();
+            }
+            // Interview stages follow real interviews, for everyone (agreed 23 Dec).
+            var notReady = applications.Where(a => InterviewStageBlock(a, stage!) is not null).ToList();
+            if (notReady.Count > 0)
+            {
+                var readyErr = new ValidationErrors();
+                readyErr.Add("stageId", $"{InterviewStageBlock(notReady[0], stage!)} Not moved: {string.Join(", ", notReady.Select(a => a.Candidate.FullName))}.");
+                readyErr.ThrowIfAny();
             }
             // Forward only: a recruiter cannot move a candidate back to an earlier stage (or out of Rejected).
             // The HR Manager can, to correct mistakes. Nothing is changed if any selected candidate would go back.
@@ -138,6 +209,31 @@ namespace Ats.Api.Logic.Services
                 }
             }
 
+            // Moving back, reopening a Rejected candidate or switching track (the HR Manager's corrections), agreed 23 Dec:
+            // never below a round that is completed or has feedback in; the open rounds after the new stage are cancelled.
+            var stageInfo = await _context.PipelineStages.ToDictionaryAsync(s => s.StageId, ct);
+            var toCancel = new List<Interview>();
+            if (stage!.StageId != PipelineIds.StageRejected)
+            {
+                var locked = new List<string>();
+                foreach (var a in applications.Where(a => IsCorrection(a, stage)))
+                {
+                    var after = a.Interviews.Where(i => IsAfter(stageInfo[i.StageId], stage)).ToList();
+                    var done = after.FirstOrDefault(i => i.Status == InterviewStatuses.Completed || i.Scorecards.Count > 0);
+                    if (done is not null)
+                        locked.Add($"{a.Candidate.FullName} ({stageInfo[done.StageId].Name} {(done.Status == InterviewStatuses.Completed ? "is completed" : "has feedback")})");
+                    else
+                        toCancel.AddRange(after);
+                }
+                if (locked.Count > 0)
+                {
+                    var lockErr = new ValidationErrors();
+                    lockErr.Add("stageId",
+                        $"A candidate cannot be moved back below a round that is completed or has feedback; move them back to that round or a later stage. Not moved to {stage.Name}: {string.Join(", ", locked)}.");
+                    lockErr.ThrowIfAny();
+                }
+            }
+
             var today = AppClock.Today;
             var now = DateTime.UtcNow;
             var changed = 0;
@@ -154,7 +250,13 @@ namespace Ats.Api.Logic.Services
                     ActionDate = today.ToDateTime(TimeOnly.MinValue),
                     ChangedBy = me.UserId
                 });
+                var switchedTrack = a.StageId is byte from && PipelineIds.Sibling(from) == stage.StageId;
                 a.StageId = stage.StageId;
+                if (stage.StageId == PipelineIds.StageClientSubmitted) a.SubmittedToClient = clientName;
+                // Back to Shortlisted / Interview Schedule, or switched to the in-house track: no client any more.
+                else if (stage.StageId is PipelineIds.StageShortlisted or PipelineIds.StageInterviewScheduled
+                         || (switchedTrack && !PipelineIds.IsClientStage(stage.StageId)))
+                    a.SubmittedToClient = null;
 
                 // A candidate in the pipeline has been spoken to.
                 if (a.CallStatusId == PipelineIds.CallNotCalled)
@@ -177,10 +279,16 @@ namespace Ats.Api.Logic.Services
                 changed++;
             }
 
+            // Rejected: their open interviews are cancelled, so no panel waits for them (agreed 23 Dec).
+            // Moved back / reopened / switched: the open rounds after the new stage are cancelled.
+            var cancelled = stage!.StageId == PipelineIds.StageRejected
+                ? await OpenInterviews.CancelAsync(_context, applications.Select(a => a.ApplicationId).ToList(), PipelineMessages.CandidateRejected, me.UserId, ct)
+                : OpenInterviews.Cancel(_context, toCancel, PipelineMessages.StageChangedByHr, me.UserId);
+
             await _context.SaveChangesAsync(ct); // one SaveChanges = one transaction for the whole selection
 
-            _log.LogInformation("Pipeline stage set to {Stage} for {Changed} of {Selected} candidate(s) by user {UserId}",
-                stage!.Name, changed, ids.Count, me.UserId);
+            _log.LogInformation("Pipeline stage set to {Stage} for {Changed} of {Selected} candidate(s) by user {UserId}; {Cancelled} open interview(s) cancelled",
+                stage!.Name, changed, ids.Count, me.UserId, cancelled);
             return await GetItemsAsync(me, ids, ct);
         }
 

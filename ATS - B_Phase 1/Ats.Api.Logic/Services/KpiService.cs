@@ -17,7 +17,7 @@ namespace Ats.Api.Logic.Services
     /// KPIs as in the approved prototype and the KpiTargets table: calls made, connect rate (%), shortlisted,
     /// interviews scheduled, selected, joined. Recruiters see only their own row.
     /// </summary>
-    public class KpiService : IKpiService
+    public sealed class KpiService : IKpiService
     {
         private readonly IApplicationDbContext _context;
         private readonly ILogger<KpiService> _log;

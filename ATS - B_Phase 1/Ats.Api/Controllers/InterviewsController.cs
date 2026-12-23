@@ -11,7 +11,7 @@ namespace Ats.Api.Controllers
     /// <summary>Interview Management: list, details, scheduling with a panel, reschedule, cancel / no-show, scorecards.</summary>
     [ApiController]
     [AuthorizeUser]
-    public class InterviewsController : ControllerBase
+    public sealed class InterviewsController : ControllerBase
     {
         private readonly ILogger<InterviewsController> _log;
         private readonly IInterviewService _interviewService;
@@ -111,6 +111,15 @@ namespace Ats.Api.Controllers
         {
             try { return Ok(await _interviewService.CancelAsync(interviewId, request, ct)); }
             catch (Exception ex) { return _log.CreateHttpException("Error in CancelInterview API", ex); }
+        }
+
+        /// <summary>Record that the interview took place (after its start time); feedback can then be added.</summary>
+        [HttpPost("api/interviews/{interviewId:int}/held")]
+        [ProducesResponseType(typeof(InterviewDetailDto), StatusCodes.Status200OK)]
+        public async Task<IActionResult> MarkHeld(int interviewId, CancellationToken ct)
+        {
+            try { return Ok(await _interviewService.MarkHeldAsync(interviewId, ct)); }
+            catch (Exception ex) { return _log.CreateHttpException("Error in MarkInterviewHeld API", ex); }
         }
 
         /// <summary>Save one panel member's scorecard (Phase 1: recorded by the recruiter).</summary>

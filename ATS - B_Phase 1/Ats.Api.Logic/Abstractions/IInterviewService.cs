@@ -15,6 +15,7 @@ namespace Ats.Api.Logic.Abstractions
         Task<InterviewDetailDto> UpdateAsync(int interviewId, SaveInterviewDetailsRequest? request, CancellationToken ct);
         Task<InterviewDetailDto> RescheduleAsync(int interviewId, RescheduleInterviewRequest? request, CancellationToken ct);
         Task<InterviewDetailDto> CancelAsync(int interviewId, CancelInterviewRequest? request, CancellationToken ct);
+        Task<InterviewDetailDto> MarkHeldAsync(int interviewId, CancellationToken ct);
         Task<InterviewDetailDto> SaveScorecardAsync(int interviewId, int interviewerId, SaveScorecardRequest? request, CancellationToken ct);
     }
 }

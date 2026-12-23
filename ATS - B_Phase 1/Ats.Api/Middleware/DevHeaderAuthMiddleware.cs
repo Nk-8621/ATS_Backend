@@ -10,7 +10,7 @@ namespace Ats.Api.Middleware
     /// the user is stored in HttpContext.Items["User"] and CurrentUserContextHelper.
     /// Program.cs refuses to start with this enabled outside the Development environment.
     /// </summary>
-    public class DevHeaderAuthMiddleware
+    public sealed class DevHeaderAuthMiddleware
     {
         public const string HeaderName = "X-User-Id";
         private readonly RequestDelegate _next;

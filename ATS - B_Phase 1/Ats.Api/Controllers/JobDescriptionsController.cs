@@ -11,7 +11,7 @@ namespace Ats.Api.Controllers
     /// <summary>Job descriptions: list with JD status, view, create/update, attach the JD file.</summary>
     [ApiController]
     [AuthorizeUser]
-    public class JobDescriptionsController : ControllerBase
+    public sealed class JobDescriptionsController : ControllerBase
     {
         private readonly ILogger<JobDescriptionsController> _log;
         private readonly IJobDescriptionService _jobDescriptionService;
