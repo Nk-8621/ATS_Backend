@@ -6,17 +6,18 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Ats.Api.Controllers
 {
-    [Route("api/[controller]")]
+    // The URL stays /api/SCreenCalling so the frontend and test scripts keep working after the class rename.
+    [Route("api/SCreenCalling")]
     [ApiController]
     [AuthorizeUser]
-    public class SCreenCallingController : ControllerBase
+    public sealed class ScreeningCallingController : ControllerBase
     {
-        private readonly IScrenningCalling _screnning;
-        private readonly ILogger<SCreenCallingController> _log;
+        private readonly IScreeningCallingService _screeningService;
+        private readonly ILogger<ScreeningCallingController> _log;
 
-        public SCreenCallingController(IScrenningCalling screnning, ILogger<SCreenCallingController> log)
+        public ScreeningCallingController(IScreeningCallingService screeningService, ILogger<ScreeningCallingController> log)
         {
-            _screnning = screnning;
+            _screeningService = screeningService;
             _log = log;
         }
 
@@ -28,7 +29,7 @@ namespace Ats.Api.Controllers
         {
             try
             {
-                var result = await _screnning.GetScrenningDetailsAsync(
+                var result = await _screeningService.GetScreeningDetailsAsync(
                     requisitionId,
                     recruiterUserId,
                     ct);
@@ -50,7 +51,7 @@ namespace Ats.Api.Controllers
             bool result;
             try
             {
-                result = await _screnning.UpdateScrenningAsync(
+                result = await _screeningService.UpdateScreeningAsync(
                     request,
                     ct);
             }
