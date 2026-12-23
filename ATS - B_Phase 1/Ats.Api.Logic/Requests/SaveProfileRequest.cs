@@ -27,6 +27,8 @@ namespace Ats.Api.Logic.Requests
         public string? CurrentCompany { get; set; }
         public decimal? ExpectedCtcLpa { get; set; }
         public string? NoticePeriod { get; set; }
+        /// <summary>Only with the notice period "In notice period".</summary>
+        public DateOnly? LastWorkingDay { get; set; }
 
         /// <summary>Years in the required skill, 0 to total experience.</summary>
         public decimal? RelevantExperienceYrs { get; set; }

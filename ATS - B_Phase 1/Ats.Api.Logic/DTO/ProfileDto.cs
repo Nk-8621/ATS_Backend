@@ -16,6 +16,8 @@ namespace Ats.Api.Logic.DTO
         public string? CurrentCompany { get; set; }
         public decimal? ExpectedCtcLpa { get; set; }
         public string? NoticePeriod { get; set; }
+        /// <summary>Only with the notice period "In notice period".</summary>
+        public DateOnly? LastWorkingDay { get; set; }
         public decimal? RelevantExperienceYrs { get; set; }
         public string? PrimarySkills { get; set; }
         public string? SecondarySkills { get; set; }

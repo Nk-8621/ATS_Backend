@@ -13,6 +13,10 @@ namespace Ats.Api.Logic.Common.Constants
         public const int NoticePeriod = 30;
         public const int Skills = 300;
         public const int YearOfPassingMin = 1970;
+        /// <summary>The notice period value that asks for the last working day.</summary>
+        public const string InNoticePeriod = "In notice period";
+        /// <summary>The last working day may be at most this many days ahead.</summary>
+        public const int LastWorkingDayMaxDays = 180;
     }
 
     /// <summary>Default status ids for a new profile (CallStatuses / ScreeningStatuses in 02_reference_data.sql).</summary>

@@ -155,6 +155,7 @@ Check 'Database is reachable with the configured connection string' ((SqlValue '
 Check 'Script 12 has run (13 pipeline stages, incl. Client Round 1)' ((SqlValue 'SELECT COUNT(*) FROM dbo.PipelineStages') -eq 13)
 Check 'Script 13 has run (interview status Held allowed)' ((SqlValue "SELECT COUNT(*) FROM sys.check_constraints WHERE name = 'CK_Interviews_Status' AND definition LIKE '%Held%'") -eq 1)
 Check 'Script 14 has run (nobody left at Schedule Interview)' ((SqlValue 'SELECT COUNT(*) FROM dbo.CandidateApplications WHERE StageId = 2') -eq 0)
+Check 'Script 20 has run (Candidates.LastWorkingDay exists)' ((SqlValue "SELECT COUNT(*) FROM sys.columns WHERE object_id = OBJECT_ID('dbo.Candidates') AND name = 'LastWorkingDay'") -eq 1)
 Check 'Script 16 has run (CandidateApplications.SubmittedToClient exists)' ((SqlValue "SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'CandidateApplications' AND COLUMN_NAME = 'SubmittedToClient'") -eq 1)
 Check 'Script 11 has run (Candidates.PrimarySkills exists)' ((SqlValue "SELECT COUNT(*) FROM sys.columns WHERE object_id = OBJECT_ID('dbo.Candidates') AND name = 'PrimarySkills'") -eq 1)
 $sources = @((Call GET '/api/candidate-sources' $rec).Data | ForEach-Object { $_.sourceId })
@@ -366,7 +367,7 @@ Check 'Reschedule with a reason -> 200' ($r.Status -eq 200) (ErrText $r)
 Check 'DB: reschedule count 1' ((SqlValue 'SELECT RescheduleCount FROM dbo.Interviews WHERE InterviewId = @id' @{ id = $iv1 }) -eq 1)
 $r = Call POST "/api/interviews/$iv1/reschedule" $rec @{ scheduledAt = (IsoLocal (WorkDay $slot.AddDays(2))); durationMin = 45; reason = '' }
 Check 'Reschedule without a reason -> 400' ($r.Status -eq 400) "got $($r.Status)"
-$r = Scorecard $iv1 $panel[0] 'Selected' $rec
+$r = Scorecard $iv1 $panel[0] 'Recommend' $rec
 Check 'Scorecard before the interview ends -> 400' ($r.Status -eq 400) "got $($r.Status)"
 $r = Call POST "/api/interviews/$iv1/cancel" $rec @{ reason = 'Candidate did not join'; noShow = $true }
 Check 'No-show before the start time -> 400' ($r.Status -eq 400) "got $($r.Status)"
@@ -376,34 +377,40 @@ Check 'Record as held before the start time -> 400' ($r.Status -eq 400) "got $($
 # ---------------------------------------------------------------- 7. feedback and round results
 Section 'Feedback (scorecards)'
 MoveIntoPast $iv1 2
-$r = Scorecard $iv1 $panel[0] 'Further round' $rec
+$r = Scorecard $iv1 $panel[0] 'Recommend' $rec
 Check 'Scorecard before the interview is recorded as held -> 400 (no assuming it took place)' ($r.Status -eq 400 -and (ErrText $r) -match 'held') (ErrText $r)
 $r = Call POST "/api/interviews/$iv1/held" $rec @{}
 Check 'Record the interview as held -> 200' ($r.Status -eq 200) (ErrText $r)
 Check 'DB: interview status Held' ((SqlValue 'SELECT Status FROM dbo.Interviews WHERE InterviewId = @id' @{ id = $iv1 }) -eq 'Held')
 $r = Call POST "/api/interviews/$iv1/held" $rec @{}
 Check 'Record as held a second time -> 400' ($r.Status -eq 400) "got $($r.Status)"
-$r = Scorecard $iv1 $panel[0] 'Further round' $rec @{ overallRating = 6 }
+$r = Scorecard $iv1 $panel[0] 'Recommend' $rec @{ overallRating = 6 }
 Check 'Overall rating 6 -> 400' ($r.Status -eq 400) "got $($r.Status)"
-$r = Scorecard $iv1 $panel[0] 'Further round' $rec @{ comments = 'Too short' }
+$r = Scorecard $iv1 $panel[0] 'Recommend' $rec @{ comments = 'Too short' }
 Check 'Comments under 15 characters -> 400' ($r.Status -eq 400) "got $($r.Status)"
-$r = Scorecard $iv1 $panel[0] 'Further round' $rec @{ strengths = '' }
+$r = Scorecard $iv1 $panel[0] 'Recommend' $rec @{ strengths = '' }
 Check 'Strengths missing -> 400' ($r.Status -eq 400) "got $($r.Status)"
 $r = Scorecard $iv1 $panel[0] 'Maybe' $rec
 Check 'Unknown recommendation -> 400' ($r.Status -eq 400) "got $($r.Status)"
-$r = Scorecard $iv1 999999 'Further round' $rec
+$r = Scorecard $iv1 $panel[0] 'Selected' $rec
+Check 'Old recommendation "Selected" -> 400 (HR''s form: Strongly Recommend / Recommend / Not Recommend)' ($r.Status -eq 400) "got $($r.Status)"
+$crit = @((Call GET ("/api/interviews/criteria?roundType=Technical&applicationId=$app1") $rec).Data | ForEach-Object { $_.name })
+Check 'Technical round: HR''s 6 criteria (needs script 20) plus JD key skills' ((@('Subject Knowledge', 'Communication Skills', 'Presentation', 'Behavioral Skills', 'Attitude', 'Body Language') | Where-Object { $crit -notcontains $_ }).Count -eq 0 -and $crit.Count -gt 6) ($crit -join ', ')
+$critHr = @((Call GET ("/api/interviews/criteria?roundType=HR&applicationId=$app1") $rec).Data | ForEach-Object { $_.name })
+Check 'HR round: exactly HR''s 6 criteria' ($critHr.Count -eq 6) ($critHr -join ', ')
+$r = Scorecard $iv1 999999 'Recommend' $rec
 Check 'Scorecard for someone not on the panel -> 400/404' ($r.Status -in 400, 404) "got $($r.Status)"
-$r = Scorecard $iv1 $panel[0] 'Further round' $rec
+$r = Scorecard $iv1 $panel[0] 'Recommend' $rec
 Check 'First panel scorecard -> 200' ($r.Status -eq 200) (ErrText $r)
 Check 'DB: interview not completed until every scorecard is in' ((SqlValue 'SELECT Status FROM dbo.Interviews WHERE InterviewId = @id' @{ id = $iv1 }) -eq 'Held')
 $r = Call POST "/api/interviews/$iv1/reschedule" $rec @{ scheduledAt = (IsoLocal (WorkDay $slot.AddDays(3))); durationMin = 45; reason = 'Candidate requested' }
 Check 'Reschedule after a scorecard -> 400' ($r.Status -eq 400) "got $($r.Status)"
 $r = Call POST "/api/interviews/$iv1/cancel" $rec @{ reason = 'Candidate unavailable'; noShow = $false }
 Check 'Cancel after a scorecard -> 400' ($r.Status -eq 400) "got $($r.Status)"
-$r = Scorecard $iv1 $panel[1] 'Further round' $rec
+$r = Scorecard $iv1 $panel[1] 'Recommend' $rec
 Check 'Second panel scorecard -> 200' ($r.Status -eq 200) (ErrText $r)
 $row = (Sql 'SELECT Status, Outcome FROM dbo.Interviews WHERE InterviewId = @id' @{ id = $iv1 }).Rows[0]
-Check 'DB: interview Completed with result Further round' ($row.Status -eq 'Completed' -and $row.Outcome -eq 'Further round') "$($row.Status) $($row.Outcome)"
+Check 'DB: interview Completed with result Recommend' ($row.Status -eq 'Completed' -and $row.Outcome -eq 'Recommend') "$($row.Status) $($row.Outcome)"
 Check 'DB: candidate stays at Round 1 when the round completes (until Round 2 is booked)' ((SqlValue 'SELECT StageId FROM dbo.CandidateApplications WHERE ApplicationId = @id' @{ id = $app1 }) -eq 4)
 Check 'DB: one scorecard per panel member' ((SqlValue 'SELECT COUNT(*) FROM dbo.InterviewScorecards WHERE InterviewId = @id' @{ id = $iv1 }) -eq 2)
 
@@ -423,10 +430,10 @@ Check 'DB: candidate switched to stage Client Round 2 with that booking' ((SqlVa
 Check 'DB: Client Round 2 saved with round type Client' ((SqlValue 'SELECT RoundType FROM dbo.Interviews WHERE InterviewId = @id' @{ id = $iv3 }) -eq 'Client')
 MoveIntoPast $iv3 1
 $null = Call POST "/api/interviews/$iv3/held" $rec @{}
-$null = Scorecard $iv3 $panel[0] 'Rejected' $rec
-$r = Scorecard $iv3 $panel[1] 'On hold' $rec
+$null = Scorecard $iv3 $panel[0] 'Not Recommend' $rec
+$r = Scorecard $iv3 $panel[1] 'Recommend' $rec
 Check 'Both Client Round 2 scorecards saved' ($r.Status -eq 200) (ErrText $r)
-Check 'DB: tie Rejected / On hold -> result Rejected (more careful wins)' ((SqlValue 'SELECT Outcome FROM dbo.Interviews WHERE InterviewId = @id' @{ id = $iv3 }) -eq 'Rejected')
+Check 'DB: tie Not Recommend / Recommend -> result Not Recommend (more careful wins)' ((SqlValue 'SELECT Outcome FROM dbo.Interviews WHERE InterviewId = @id' @{ id = $iv3 }) -eq 'Not Recommend')
 $sch = @((Call GET '/api/interviews/schedulable' $hr).Data | Where-Object { $_.applicationId -eq $app1 })
 Check 'Panel-rejected candidate is no longer offered for scheduling' ($sch.Count -eq 0)
 $r = Book $app1 6 (WorkDay $slot.AddDays(6)) $panel[0..1] $hr
@@ -446,24 +453,34 @@ $iv4 = [int]$r.Data.interviewId
 Check 'Candidate 04: Round 1 booked' ($r.Status -in 200, 201) (ErrText $r)
 MoveIntoPast $iv4 3
 $null = Call POST "/api/interviews/$iv4/held" $rec @{}
-$null = Scorecard $iv4 $panel[0] 'Selected' $rec
-$null = Scorecard $iv4 $panel[1] 'Selected' $rec
-Check 'DB: Round 1 Completed with result Selected' ((SqlValue 'SELECT Outcome FROM dbo.Interviews WHERE InterviewId = @id' @{ id = $iv4 }) -eq 'Selected')
+$null = Scorecard $iv4 $panel[0] 'Strongly Recommend' $rec
+$null = Scorecard $iv4 $panel[1] 'Strongly Recommend' $rec
+Check 'DB: Round 1 Completed with result Strongly Recommend' ((SqlValue 'SELECT Outcome FROM dbo.Interviews WHERE InterviewId = @id' @{ id = $iv4 }) -eq 'Strongly Recommend')
 $r = MoveStage @($app4) 7 $rec
 Check 'Round 1 selected, but Selected is refused until Round 2 and HR Round (every round is mandatory)' ($r.Status -eq 400) "got $($r.Status)"
 $r = MoveStage @($app4) 4 $rec
 Check 'Candidate 04 is at Round 1 (moved when Round 1 was booked) -> 200' ($r.Status -eq 200) (ErrText $r)
 $r = MoveStage @($app4) 5 $rec
 Check 'Round 2 by hand before Round 2 is booked -> 400' ($r.Status -eq 400 -and (ErrText $r) -match 'booked') (ErrText $r)
+# Client submission after internal Round 1 (agreed 23 Dec): the client's round is Client Round 2, then the HR Round (client's manager).
+$r = Call POST "/api/pipeline/$app4/submit-to-client" $rec @{ clientName = '' }
+Check 'Submit to client without a client name -> 400' ($r.Status -eq 400) "got $($r.Status)"
+$r = Call POST "/api/pipeline/$app4/submit-to-client" $rec @{ clientName = 'Wipro' }
+Check 'Submit candidate 04 to the client after Round 1 -> 200' ($r.Status -eq 200) (ErrText $r)
+Check 'DB: client and date saved; candidate still at Round 1' ((SqlValue "SELECT SubmittedToClient + '|' + CONVERT(char(10), SubmittedToClientOn, 23) + '|' + CAST(StageId AS varchar(3)) FROM dbo.CandidateApplications WHERE ApplicationId = @id" @{ id = $app4 }) -eq "Wipro|$(Get-Date -Format 'yyyy-MM-dd')|4")
+$r = Call POST "/api/pipeline/$app4/submit-to-client" $rec @{ clientName = 'Infosys' }
+Check 'Submit to client a second time -> 400' ($r.Status -eq 400) "got $($r.Status)"
+$r = Book $app4 5 (WorkDay $slot.AddDays(8)) $panel[0..1] $rec
+Check 'Internal Round 2 after the client submission -> 400 (book Client Round 2)' ($r.Status -eq 400 -and (ErrText $r) -match 'Client Round 2') (ErrText $r)
 # Round 2 and HR Round: book, hold, give feedback, then move the stage.
-foreach ($round in @(@{ s = 5; days = 8; back = 2 }, @{ s = 6; days = 9; back = 1 })) {
+foreach ($round in @(@{ s = 13; days = 8; back = 2 }, @{ s = 6; days = 9; back = 1 })) {
     $r = Book $app4 $round.s (WorkDay $slot.AddDays($round.days)) $panel[0..1] $rec
     $ivx = [int]$r.Data.interviewId
     Check "Candidate 04: stage $($round.s) round booked" ($r.Status -in 200, 201) (ErrText $r)
     MoveIntoPast $ivx $round.back
     $null = Call POST "/api/interviews/$ivx/held" $rec @{}
-    $null = Scorecard $ivx $panel[0] 'Selected' $rec
-    $null = Scorecard $ivx $panel[1] 'Selected' $rec
+    $null = Scorecard $ivx $panel[0] 'Recommend' $rec
+    $null = Scorecard $ivx $panel[1] 'Strongly Recommend' $rec
     Check "DB: candidate 04 moved to stage $($round.s) when that round was booked" ((SqlValue 'SELECT StageId FROM dbo.CandidateApplications WHERE ApplicationId = @id' @{ id = $app4 }) -eq $round.s)
 }
 foreach ($s in 7, 8, 9) {

@@ -69,6 +69,23 @@ namespace Ats.Api.Controllers
             }
         }
 
+        /// <summary>Sends the profile to the client after internal Round 1 or Round 2: { clientName }. Returns the updated row.</summary>
+        [HttpPost("api/pipeline/{applicationId:int}/submit-to-client")]
+        [ProducesResponseType(typeof(PipelineItemDto), StatusCodes.Status200OK)]
+        [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
+        [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
+        public async Task<IActionResult> SubmitToClient(int applicationId, [FromBody] SubmitToClientRequest? request, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _pipelineService.SubmitToClientAsync(applicationId, request, ct));
+            }
+            catch (Exception ex)
+            {
+                return _log.CreateHttpException("Error in SubmitToClient API", ex);
+            }
+        }
+
         /// <summary>Saves the date/time and feedback of an interview round (stageId 4 = Round 1, 5 = Round 2, 6 = HR Round).</summary>
         [HttpPut("api/pipeline/{applicationId:int}/interviews/{stageId:int}")]
         [ProducesResponseType(typeof(PipelineItemDto), StatusCodes.Status200OK)]

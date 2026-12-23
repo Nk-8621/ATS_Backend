@@ -215,6 +215,7 @@ namespace Ats.Api.Logic.Services
                 CtcLpa = a.Candidate.CtcLpa,
                 ExpectedCtcLpa = a.Candidate.ExpectedCtcLpa,
                 NoticePeriod = a.Candidate.NoticePeriod,
+                LastWorkingDay = a.Candidate.LastWorkingDay,
                 RelevantExperienceYrs = a.Candidate.RelevantExperienceYrs,
                 PrimarySkills = a.Candidate.PrimarySkills,
                 SecondarySkills = a.Candidate.SecondarySkills,

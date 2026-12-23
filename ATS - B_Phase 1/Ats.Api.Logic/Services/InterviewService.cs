@@ -80,7 +80,7 @@ namespace Ats.Api.Logic.Services
             foreach (var a in applications)
             {
                 // Rejected by a panel: the journey ends, no further round.
-                if (a.Interviews.Any(i => i.Status == InterviewStatuses.Completed && i.Outcome == PipelineIds.OutcomeRejected)) continue;
+                if (a.Interviews.Any(i => i.Status == InterviewStatuses.Completed && PipelineIds.IsRejectedOutcome(i.Outcome))) continue;
                 var level = NextLevel(a.Interviews);
                 if (level is null) continue;
                 var next = DefaultRound(level.Value, a);
@@ -91,6 +91,7 @@ namespace Ats.Api.Logic.Services
                     CandidateName = a.Candidate.FullName,
                     ExperienceYrs = a.Candidate.ExperienceYrs,
                     NoticePeriod = a.Candidate.NoticePeriod,
+                    LastWorkingDay = a.Candidate.LastWorkingDay,
                     RequisitionId = a.RequisitionId,
                     ReqCode = a.Requisition.ReqCode,
                     Title = a.Requisition.Title,
@@ -99,6 +100,8 @@ namespace Ats.Api.Logic.Services
                     NextStageId = next,
                     NextStageIds = PipelineIds.RoundsAtLevel(level.Value)
                         .Where(r => a.Requisition.HireType == HireTypes.Client || !PipelineIds.IsClientStage(r))
+                        // Sent to the client: only the client's round at that step.
+                        .Where(r => string.IsNullOrWhiteSpace(a.SubmittedToClient) || PipelineIds.RoundsAtLevel(level.Value).Count == 1 || PipelineIds.IsClientStage(r))
                         .Select(r => (int)r).ToList(),
                     NextRoundName = stages[next],
                     LastRoundSummary = last is null ? null : $"{stages[last.StageId]} · {last.Outcome}",
@@ -218,6 +221,10 @@ namespace Ats.Api.Logic.Services
                     // Client rounds only for client-hire requisitions (agreed 23 Dec).
                     if (PipelineIds.IsClientStage(round) && application.Requisition.HireType != HireTypes.Client)
                         errors.Add("stageId", $"{PipelineMessages.ClientHireOnly} Book {stages[PipelineIds.Sibling(round) ?? round]} instead.");
+                    // Sent to the client: the next step's round is the client's (agreed 23 Dec).
+                    else if (!string.IsNullOrWhiteSpace(application.SubmittedToClient) && PipelineIds.Sibling(round) is byte clientRound
+                             && PipelineIds.IsClientStage(clientRound))
+                        errors.Add("stageId", $"The profile is with {application.SubmittedToClient}, so book {stages[clientRound]} instead.");
                     // Each interview step has one round: Round 1 or Client Round 1, Round 2 or Client Round 2, HR Round.
                     var taken = application.Interviews.FirstOrDefault(i => PipelineIds.RoundLevel(i.StageId) == level);
                     if (taken is not null)
@@ -227,7 +234,7 @@ namespace Ats.Api.Logic.Services
                     // The other round of a pair can be booked only when the candidate's own round is not active (e.g. it was cancelled).
                     else if (application.StageId is byte current && PipelineIds.Sibling(current) == round && application.Interviews.Any(i => i.StageId == current))
                         errors.Add("stageId", $"The candidate is at {stages[current]}, so {stages[round]} cannot be booked. Only the HR Manager can switch the stage first.");
-                    var rejectedRound = application.Interviews.FirstOrDefault(i => i.Status == InterviewStatuses.Completed && i.Outcome == PipelineIds.OutcomeRejected);
+                    var rejectedRound = application.Interviews.FirstOrDefault(i => i.Status == InterviewStatuses.Completed && PipelineIds.IsRejectedOutcome(i.Outcome));
                     if (rejectedRound is not null)
                         errors.Add("stageId", $"The panel rejected the candidate in {stages[rejectedRound.StageId]}, so no further round can be booked. Move the candidate to Rejected.");
                     for (var l = 1; l < level; l++)
@@ -274,7 +281,10 @@ namespace Ats.Api.Logic.Services
                 application.StageId = roundStage.StageId;
                 // Booked a client round without going through Client Submitted: the client is the requisition's client.
                 if (PipelineIds.IsClientStage(roundStage.StageId) && string.IsNullOrWhiteSpace(application.SubmittedToClient))
+                {
                     application.SubmittedToClient = application.Requisition.ClientName;
+                    application.SubmittedToClientOn ??= AppClock.Today;
+                }
                 application.ModifiedBy = me.UserId;
                 application.ModifiedOn = DateTime.UtcNow;
             }
@@ -419,7 +429,8 @@ namespace Ats.Api.Logic.Services
                 .ToDictionary(g => g.Key, g => g.Last().Rating, StringComparer.OrdinalIgnoreCase);
             if (criteria.Any(c => !given.TryGetValue(c.Name, out var v) || v is null || v < 1 || v > 5)) errors.Add("ratings", "Rate every criterion from 1 to 5.");
             if (request?.OverallRating is null || request.OverallRating < 1 || request.OverallRating > 5) errors.Add("overallRating", "Give an overall rating from 1 to 5.");
-            if (request?.Recommendation is null || !Recommendations.CautiousFirst.Contains(request.Recommendation)) errors.Add("recommendation", "Choose a recommendation.");
+            if (request?.Recommendation is null || !Recommendations.CautiousFirst.Contains(request.Recommendation))
+                errors.Add("recommendation", "Choose a recommendation: Strongly Recommend, Recommend or Not Recommend.");
             var strengths = Clean(request?.Strengths);
             if (strengths is null || strengths.Length < 5) errors.Add("strengths", "Add the strengths.");
             else if (strengths.Length > InterviewLimits.Strengths) errors.Add("strengths", $"Keep this under {InterviewLimits.Strengths} characters.");
@@ -475,7 +486,7 @@ namespace Ats.Api.Logic.Services
                 interview.Feedback = null;
                 return;
             }
-            var counts = cards.GroupBy(c => c.Recommendation).ToDictionary(g => g.Key, g => g.Count());
+            var counts = cards.GroupBy(c => Recommendations.Current(c.Recommendation)).ToDictionary(g => g.Key, g => g.Count());
             string? best = null;
             foreach (var rec in Recommendations.CautiousFirst)
             {
@@ -624,7 +635,7 @@ namespace Ats.Api.Logic.Services
         {
             var interview = await IncludeForList(VisibleInterviews(me))
                 .Include(i => i.Application).ThenInclude(a => a.Candidate).ThenInclude(c => c.Source)
-                .Include(i => i.Application).ThenInclude(a => a.Requisition).ThenInclude(r => r.JobDescription)
+                .Include(i => i.Application).ThenInclude(a => a.Requisition).ThenInclude(r => r.JobDescription!).ThenInclude(j => j.JdDocument)
                 .Include(i => i.Scorecards).ThenInclude(s => s.Ratings)
                 .Include(i => i.Scorecards).ThenInclude(s => s.Interviewer)
                 .Include(i => i.Events).ThenInclude(e => e.CreatedByUser)
@@ -655,13 +666,15 @@ namespace Ats.Api.Logic.Services
                 CtcLpa = a.Candidate.CtcLpa,
                 ExpectedCtcLpa = a.Candidate.ExpectedCtcLpa,
                 NoticePeriod = a.Candidate.NoticePeriod,
+                LastWorkingDay = a.Candidate.LastWorkingDay,
                 SourceName = a.Candidate.Source.Name,
                 AppliedOn = a.CreatedOn,
                 HireType = a.Requisition.HireType,
                 ClientName = a.Requisition.ClientName,
                 RequisitionLocation = a.Requisition.Location,
                 HasResume = docs.Contains(DocumentTypes.Resume),
-                HasPan = docs.Contains(DocumentTypes.Pan)
+                HasPan = docs.Contains(DocumentTypes.Pan),
+                JdFileName = a.Requisition.JobDescription?.JdDocument is { IsDeleted: false } jdDoc ? jdDoc.OriginalFileName : null
             };
             dto.Criteria = await CriteriaForAsync(interview.RoundType, a.Requisition.JobDescription?.KeySkills, ct);
             dto.Scorecards = interview.Scorecards.OrderBy(s => s.RecordedOn).Select(s => new ScorecardDto
@@ -740,7 +753,8 @@ namespace Ats.Api.Logic.Services
         {
             var rows = await _context.EvaluationCriteria.Where(c => c.RoundType == roundType).OrderBy(c => c.SortOrder).ToListAsync(ct);
             var list = rows.Select(c => new CriterionDto { Name = c.Name, Hint = c.Hint, IsRoleSpecific = c.IsRoleSpecific }).ToList();
-            if (!list.Any(c => c.IsRoleSpecific))
+            // HR's 6 criteria for every round (20_hr_feedback_and_notice.sql); Technical and Client rounds also rate the JD key skills.
+            if (roundType is RoundTypes.Technical or "Client" && !list.Any(c => c.IsRoleSpecific))
             {
                 // Technical / Client rounds: the JD's key skills are the role-specific competencies.
                 var skills = (jdKeySkills ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -770,7 +784,8 @@ namespace Ats.Api.Logic.Services
         {
             var rounds = PipelineIds.RoundsAtLevel(level);
             if (rounds.Count == 1 || application.Requisition.HireType != HireTypes.Client) return rounds[0];
-            var client = (application.StageId is byte stage && PipelineIds.IsClientStage(stage))
+            var client = !string.IsNullOrWhiteSpace(application.SubmittedToClient)
+                || (application.StageId is byte stage && PipelineIds.IsClientStage(stage))
                 || application.Interviews.Any(i => PipelineIds.RoundLevel(i.StageId) == level - 1 && PipelineIds.IsClientStage(i.StageId));
             return client ? rounds[1] : rounds[0];
         }

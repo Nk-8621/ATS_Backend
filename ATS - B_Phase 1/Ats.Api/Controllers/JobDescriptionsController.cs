@@ -5,6 +5,7 @@ using Ats.Api.Logic.Extensions;
 using Ats.Api.Logic.Requests;
 using Ats.Api.Logic.Responses;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Net.Http.Headers;
 
 namespace Ats.Api.Controllers
 {
@@ -105,6 +106,46 @@ namespace Ats.Api.Controllers
             catch (Exception ex)
             {
                 return _log.CreateHttpException("Error in UploadJdFile API", ex);
+            }
+        }
+
+        /// <summary>The requisition's JD file (opens in the browser; keeps the original file name).</summary>
+        [HttpGet("api/requisitions/{requisitionId:int}/job-description/file")]
+        [ProducesResponseType(StatusCodes.Status200OK)]
+        [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
+        public async Task<IActionResult> GetJdFile(int requisitionId, CancellationToken ct)
+        {
+            try
+            {
+                var file = await _jobDescriptionService.GetJdFileAsync(requisitionId, ct);
+                var disposition = new ContentDispositionHeaderValue("inline");
+                disposition.SetHttpFileName(file.FileName);
+                Response.Headers[HeaderNames.ContentDisposition] = disposition.ToString();
+                Response.Headers[HeaderNames.XContentTypeOptions] = "nosniff";
+                return PhysicalFile(file.FullPath, file.ContentType);
+            }
+            catch (Exception ex)
+            {
+                return _log.CreateHttpException("Error in GetJdFile API", ex);
+            }
+        }
+
+        /// <summary>JD file (PDF or DOCX, up to 500 KB; form field "file") → Key skills and Roles &amp; responsibilities. Nothing is saved.</summary>
+        [HttpPost("api/job-descriptions/extract")]
+        [Consumes("multipart/form-data")]
+        [RequestSizeLimit(1_048_576)]
+        [RequestFormLimits(MultipartBodyLengthLimit = 1_048_576)]
+        [ProducesResponseType(typeof(JdExtractDto), StatusCodes.Status200OK)]
+        [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
+        public async Task<IActionResult> Extract(IFormFile? file, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _jobDescriptionService.ExtractAsync(file, ct));
+            }
+            catch (Exception ex)
+            {
+                return _log.CreateHttpException("Error in ExtractJd API", ex);
             }
         }
     }

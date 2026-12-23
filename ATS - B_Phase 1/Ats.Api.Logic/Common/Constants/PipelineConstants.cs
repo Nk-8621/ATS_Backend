@@ -4,8 +4,10 @@ namespace Ats.Api.Logic.Common.Constants
     public static class PipelineIds
     {
         public const byte ScreeningShortlisted = 2;
-        /// <summary>Interview outcome (panel result) that ends the candidate's journey: no next round or stage but Rejected.</summary>
+        /// <summary>Interview outcome (panel result) that ends the candidate's journey: no next round or stage but Rejected.
+        /// "Not Recommend" since HR's feedback form (23 Dec); "Rejected" on feedback given before.</summary>
         public const string OutcomeRejected = "Rejected";
+        public static bool IsRejectedOutcome(string? outcome) => outcome is OutcomeRejected or "Not Recommend";
         public const byte CallNotCalled = 1;
         public const byte CallConnected = 2;
         public const byte StageShortlisted = 1;

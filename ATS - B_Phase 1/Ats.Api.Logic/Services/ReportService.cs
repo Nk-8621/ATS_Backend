@@ -167,8 +167,9 @@ namespace Ats.Api.Logic.Services
                     Completed = g.Count(i => i.Status == InterviewStatuses.Completed),
                     Cancelled = g.Count(i => i.Status == InterviewStatuses.Cancelled),
                     NoShow = g.Count(i => i.Status == InterviewStatuses.NoShow),
-                    Selected = g.Count(i => i.Outcome == "Selected"),
-                    Rejected = g.Count(i => i.Outcome == "Rejected")
+                    // Cleared = recommended (Selected / Further round on feedback given before 23 Dec).
+                    Selected = g.Count(i => i.Status == InterviewStatuses.Completed && i.Outcome is not null && !PipelineIds.IsRejectedOutcome(i.Outcome) && i.Outcome != "On hold"),
+                    Rejected = g.Count(i => PipelineIds.IsRejectedOutcome(i.Outcome))
                 }).ToList(),
                 ByRecruiter = me.IsHrManager && owner is null ? ByRecruiter(reqs, apps) : []
             };

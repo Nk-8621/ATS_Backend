@@ -173,6 +173,53 @@ namespace Ats.Api.Logic.Services
             return await GetJobDescriptionAsync(requisitionId, ct);
         }
 
+        /// <summary>The requisition's current JD file, to download (e.g. to send to a candidate with the interview invite).</summary>
+        public async Task<StoredFileDto> GetJdFileAsync(int requisitionId, CancellationToken ct)
+        {
+            var me = CurrentUserContextHelper.GetRequiredUser();
+            _ = await _context.Requisitions.VisibleTo(me).FirstOrDefaultAsync(r => r.RequisitionId == requisitionId, ct)
+                ?? throw new DataNotFoundException("The requisition was not found.");
+            var document = await _context.JobDescriptions
+                .Where(j => j.RequisitionId == requisitionId && j.JdDocument != null && !j.JdDocument.IsDeleted)
+                .Select(j => j.JdDocument!)
+                .FirstOrDefaultAsync(ct)
+                ?? throw new DataNotFoundException("No JD file is attached to this requisition.");
+            var path = _fileStorage.GetFullPath(DocumentTypes.Jd, document.StoredFileName);
+            if (!File.Exists(path))
+            {
+                _log.LogWarning("JD file {StoredFileName} for requisition {RequisitionId} is missing from storage", document.StoredFileName, requisitionId);
+                throw new DataNotFoundException("The JD file could not be found on the server.");
+            }
+            return new StoredFileDto { FullPath = path, ContentType = document.ContentType, FileName = document.OriginalFileName };
+        }
+
+        /// <summary>
+        /// JD form → choose a JD file: reads Key skills and Roles &amp; responsibilities from it (PDF or DOCX, same checks as
+        /// the upload; HR, 23 Dec). Nothing is saved: the recruiter checks the fields and the file is uploaded with the JD.
+        /// </summary>
+        public async Task<JdExtractDto> ExtractAsync(IFormFile? file, CancellationToken ct)
+        {
+            CurrentUserContextHelper.GetRequiredUser();
+            var valid = await UploadedFileValidator.ValidateAsync(file, FileRules.JdContentTypes, "file", ct);
+            if (valid.Extension == ".doc")
+                throw UploadedFileValidator.Error("file", "Key skills and responsibilities can be read from PDF or DOCX files. Save this .doc as PDF or DOCX, or type them in.");
+            string text;
+            try
+            {
+                await using var input = file!.OpenReadStream();
+                using var copy = new MemoryStream();
+                await input.CopyToAsync(copy, ct);
+                copy.Position = 0;
+                text = ResumeTextReader.Read(copy, valid.Extension);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _log.LogWarning(ex, "JD text could not be read ({File})", valid.OriginalFileName);
+                throw UploadedFileValidator.Error("file", "The JD file could not be read (it may be password-protected or damaged). Type the key skills and responsibilities in.");
+            }
+            return JdTextParser.Parse(text);
+        }
+
         public async Task<JdFileDto> UploadJdFileAsync(int requisitionId, IFormFile? file, CancellationToken ct)
         {
             var me = CurrentUserContextHelper.GetRequiredUser();

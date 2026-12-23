@@ -26,8 +26,19 @@ namespace Ats.Api.Logic.Common.Constants
 
     public static class Recommendations
     {
-        /// <summary>Most cautious first: a tie between panel members goes to the earlier one.</summary>
-        public static readonly string[] CautiousFirst = ["Rejected", "On hold", "Further round", "Selected"];
+        /// <summary>HR's feedback form (23 Dec), most cautious first: a tie between panel members goes to the earlier one.</summary>
+        public static readonly string[] CautiousFirst = [NotRecommend, Recommend, StronglyRecommend];
+        public const string StronglyRecommend = "Strongly Recommend";
+        public const string Recommend = "Recommend";
+        public const string NotRecommend = "Not Recommend";
+
+        /// <summary>A scorecard given before 23 Dec (Selected / Further round / On hold / Rejected) counted as the new scale.</summary>
+        public static string Current(string recommendation) => recommendation switch
+        {
+            "Rejected" => NotRecommend,
+            "Selected" or "Further round" or "On hold" => Recommend,
+            _ => recommendation
+        };
     }
 
     public static class InterviewEventTypes

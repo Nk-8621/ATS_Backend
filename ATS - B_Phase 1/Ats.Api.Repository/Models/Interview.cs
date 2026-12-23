@@ -60,8 +60,8 @@ public partial class Interview
 
     public byte RescheduleCount { get; set; }
 
-    /// <summary>Panel decision once every scorecard is in: Selected, Further round, On hold, Rejected.</summary>
-    [StringLength(15)]
+    /// <summary>Panel decision once every scorecard is in: Strongly Recommend, Recommend or Not Recommend (Selected / Further round / On hold / Rejected before 23 Dec).</summary>
+    [StringLength(20)]
     [Unicode(false)]
     public string? Outcome { get; set; }
 

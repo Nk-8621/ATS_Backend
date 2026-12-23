@@ -25,6 +25,9 @@ namespace Ats.Api.Logic.DTO
         /// <summary>True when the requisition is a client hire: only then are Client Submitted and the client rounds offered.</summary>
         public bool IsClientHire { get; set; }
 
+        /// <summary>The day the profile was sent to the client (Client Submitted, or after internal Round 1 / Round 2).</summary>
+        public DateOnly? SubmittedToClientOn { get; set; }
+
         public List<InterviewDto> Interviews { get; set; } = [];
     }
 
@@ -45,7 +48,7 @@ namespace Ats.Api.Logic.DTO
         /// <summary>Scheduled, Completed, Cancelled or NoShow.</summary>
         public string Status { get; set; } = string.Empty;
 
-        /// <summary>Panel result once Completed: Selected, Further round, On hold or Rejected.</summary>
+        /// <summary>Panel result once Completed: Strongly Recommend, Recommend or Not Recommend (older: Selected, Further round, On hold, Rejected).</summary>
         public string? Outcome { get; set; }
     }
 

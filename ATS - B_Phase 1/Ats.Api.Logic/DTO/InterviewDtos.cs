@@ -88,6 +88,7 @@ namespace Ats.Api.Logic.DTO
         public decimal? CtcLpa { get; set; }
         public decimal? ExpectedCtcLpa { get; set; }
         public string? NoticePeriod { get; set; }
+        public DateOnly? LastWorkingDay { get; set; }
         public string SourceName { get; set; } = string.Empty;
         public DateTime AppliedOn { get; set; }
         public string HireType { get; set; } = string.Empty;
@@ -95,6 +96,8 @@ namespace Ats.Api.Logic.DTO
         public string RequisitionLocation { get; set; } = string.Empty;
         public bool HasResume { get; set; }
         public bool HasPan { get; set; }
+        /// <summary>The requisition's JD file name, if one is attached (Download JD with the interview invite).</summary>
+        public string? JdFileName { get; set; }
     }
 
     /// <summary>Everything the interview details page shows.</summary>
@@ -143,6 +146,7 @@ namespace Ats.Api.Logic.DTO
         public string CandidateName { get; set; } = string.Empty;
         public decimal ExperienceYrs { get; set; }
         public string? NoticePeriod { get; set; }
+        public DateOnly? LastWorkingDay { get; set; }
         public int RequisitionId { get; set; }
         public string ReqCode { get; set; } = string.Empty;
         public string Title { get; set; } = string.Empty;

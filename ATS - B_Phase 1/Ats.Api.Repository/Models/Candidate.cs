@@ -49,6 +49,9 @@ public partial class Candidate
     [StringLength(30)]
     public string? NoticePeriod { get; set; }
 
+    /// <summary>Last working day at the current company; only when the notice period is "In notice period" (20_last_working_day.sql).</summary>
+    public DateOnly? LastWorkingDay { get; set; }
+
     /// <summary>Years in the required skill; not above ExperienceYrs (11_candidate_more_fields.sql).</summary>
     [Column(TypeName = "decimal(4, 1)")]
     public decimal? RelevantExperienceYrs { get; set; }

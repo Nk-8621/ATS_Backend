@@ -193,6 +193,10 @@ foreach ($e in @('ravi', 'ravi@', 'ravi@x', 'ravi@x..com', '.ravi@x.com', 'ra vi
     $r = Profile @{ email = $e }
     Check "Email '$show' -> 400" (Refused $r 'email') (Short $r)
 }
+# Last working day (HR, 23 Dec): required with "In notice period", today up to 6 months ahead
+$r = Profile @{ noticePeriod = 'In notice period' }; Check 'In notice period without the last working day -> 400' (Refused $r 'lastWorkingDay') (Short $r)
+$r = Profile @{ noticePeriod = 'In notice period'; lastWorkingDay = (Get-Date).AddDays(-1).ToString('yyyy-MM-dd') }; Check 'Last working day in the past -> 400' (Refused $r 'lastWorkingDay') (Short $r)
+$r = Profile @{ noticePeriod = 'In notice period'; lastWorkingDay = (Get-Date).AddDays(200).ToString('yyyy-MM-dd') }; Check 'Last working day more than 6 months ahead -> 400' (Refused $r 'lastWorkingDay') (Short $r)
 foreach ($x in @(-1, 61)) { $r = Profile @{ experienceYrs = $x }; Check "Experience $x -> 400" (Refused $r 'experience') (Short $r) }
 $r = Profile @{ experienceYrs = $null }; Check 'Experience missing -> 400' (Refused $r 'experience') (Short $r)
 $r = Profile @{ experienceYrs = 0; ctcLpa = 0; relevantExperienceYrs = 0 }
@@ -277,7 +281,7 @@ $iv = 0; if ($r.Data) { $iv = [int]$r.Data.interviewId }
 $r = Call POST '/api/interviews' $rec $base
 Check 'Booking the same round again -> 400' (Refused $r) (Short $r)
 if ($iv) {
-    $r = Call PUT "/api/interviews/$iv/scorecards/$($panel[0])" $rec @{ ratings = @(); overallRating = 4; recommendation = 'Selected'; strengths = 'Good answers'; comments = 'Strong candidate overall, recommended.' }
+    $r = Call PUT "/api/interviews/$iv/scorecards/$($panel[0])" $rec @{ ratings = @(); overallRating = 4; recommendation = 'Recommend'; strengths = 'Good answers'; comments = 'Strong candidate overall, recommended.' }
     Check 'Scorecard before the interview ends -> 400' (Refused $r 'ended') (Short $r)
     $r = Call POST "/api/interviews/$iv/reschedule" $rec @{ scheduledAt = (IsoLocal (FutureSlot 4 12 0)); durationMin = 45; reason = '' }
     Check 'Reschedule without a reason -> 400' (Refused $r 'reason') (Short $r)

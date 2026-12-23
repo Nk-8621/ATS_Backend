@@ -60,6 +60,7 @@ namespace Ats.Api
                 .ForMember(d => d.CurrentCompany, o => o.MapFrom(s => s.Candidate.CurrentCompany))
                 .ForMember(d => d.ExpectedCtcLpa, o => o.MapFrom(s => s.Candidate.ExpectedCtcLpa))
                 .ForMember(d => d.NoticePeriod, o => o.MapFrom(s => s.Candidate.NoticePeriod))
+                .ForMember(d => d.LastWorkingDay, o => o.MapFrom(s => s.Candidate.LastWorkingDay))
                 .ForMember(d => d.RelevantExperienceYrs, o => o.MapFrom(s => s.Candidate.RelevantExperienceYrs))
                 .ForMember(d => d.PrimarySkills, o => o.MapFrom(s => s.Candidate.PrimarySkills))
                 .ForMember(d => d.SecondarySkills, o => o.MapFrom(s => s.Candidate.SecondarySkills))

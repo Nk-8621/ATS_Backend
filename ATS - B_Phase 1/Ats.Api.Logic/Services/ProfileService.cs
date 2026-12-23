@@ -336,6 +336,17 @@ namespace Ats.Api.Logic.Services
             if (notice?.Length > ProfileLimits.NoticePeriod) errors.Add("noticePeriod", $"Keep the notice period under {ProfileLimits.NoticePeriod} characters.");
             else if (TextRules.Problem(notice, TextKind.Notice) is { } noticeProblem) errors.Add("noticePeriod", noticeProblem);
 
+            // In notice period: the last working day is required, from today up to 6 months ahead; otherwise it is not kept.
+            DateOnly? lastWorkingDay = null;
+            if (string.Equals(notice, ProfileLimits.InNoticePeriod, StringComparison.OrdinalIgnoreCase))
+            {
+                lastWorkingDay = request.LastWorkingDay;
+                var today = AppClock.Today;
+                if (lastWorkingDay is null) errors.Add("lastWorkingDay", "Enter the last working day.");
+                else if (lastWorkingDay < today) errors.Add("lastWorkingDay", "The last working day has passed. Choose Immediate as the notice period, or a new date.");
+                else if (lastWorkingDay > today.AddDays(ProfileLimits.LastWorkingDayMaxDays)) errors.Add("lastWorkingDay", "Keep the last working day within 6 months from today.");
+            }
+
             decimal? relevant = request.RelevantExperienceYrs is null ? null : Math.Round(request.RelevantExperienceYrs.Value, 1, MidpointRounding.AwayFromZero);
             if (relevant is not null && (relevant < 0 || relevant > ProfileLimits.ExperienceMax)) errors.Add("relevantExperienceYrs", $"Relevant experience must be between 0 and {ProfileLimits.ExperienceMax} years.");
             else if (relevant is not null && experience is not null && relevant > experience) errors.Add("relevantExperienceYrs", "Relevant experience cannot be more than total experience.");
@@ -389,7 +400,7 @@ namespace Ats.Api.Logic.Services
                 throw new ValidationFailedException(fieldErrors, message);
             }
 
-            return new ProfileValues(fullName!, mobile!, email!, experience!.Value, location, qualification, ctc, (byte)sourceId, company, expectedCtc, notice,
+            return new ProfileValues(fullName!, mobile!, email!, experience!.Value, location, qualification, ctc, (byte)sourceId, company, expectedCtc, notice, lastWorkingDay,
                 relevant, primarySkills, secondarySkills, preferredLocation, alternateMobile, (short?)request.YearOfPassing);
         }
 
@@ -450,7 +461,7 @@ namespace Ats.Api.Logic.Services
         private sealed record ProfileValues(
             string FullName, string Mobile, string Email, decimal ExperienceYrs,
             string? Location, string? Qualification, decimal? CtcLpa, byte SourceId,
-            string? CurrentCompany, decimal? ExpectedCtcLpa, string? NoticePeriod,
+            string? CurrentCompany, decimal? ExpectedCtcLpa, string? NoticePeriod, DateOnly? LastWorkingDay,
             decimal? RelevantExperienceYrs, string? PrimarySkills, string? SecondarySkills, string? PreferredLocation,
             string? AlternateMobile, short? YearOfPassing)
         {
@@ -467,6 +478,7 @@ namespace Ats.Api.Logic.Services
                 c.CurrentCompany = CurrentCompany;
                 c.ExpectedCtcLpa = ExpectedCtcLpa;
                 c.NoticePeriod = NoticePeriod;
+                c.LastWorkingDay = LastWorkingDay;
                 c.RelevantExperienceYrs = RelevantExperienceYrs;
                 c.PrimarySkills = PrimarySkills;
                 c.SecondarySkills = SecondarySkills;

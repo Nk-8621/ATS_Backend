@@ -150,7 +150,7 @@ namespace Ats.Api.Logic.Services
             if (stage!.StageId != PipelineIds.StageRejected)
             {
                 var panelRejected = applications
-                    .Where(a => a.Interviews.Any(i => i.Status == InterviewStatuses.Completed && i.Outcome == PipelineIds.OutcomeRejected))
+                    .Where(a => a.Interviews.Any(i => i.Status == InterviewStatuses.Completed && PipelineIds.IsRejectedOutcome(i.Outcome)))
                     .Select(a => a.Candidate.FullName)
                     .ToList();
                 if (panelRejected.Count > 0)
@@ -252,11 +252,18 @@ namespace Ats.Api.Logic.Services
                 });
                 var switchedTrack = a.StageId is byte from && PipelineIds.Sibling(from) == stage.StageId;
                 a.StageId = stage.StageId;
-                if (stage.StageId == PipelineIds.StageClientSubmitted) a.SubmittedToClient = clientName;
+                if (stage.StageId == PipelineIds.StageClientSubmitted)
+                {
+                    a.SubmittedToClient = clientName;
+                    a.SubmittedToClientOn = today;
+                }
                 // Back to Shortlisted / Interview Schedule, or switched to the in-house track: no client any more.
                 else if (stage.StageId is PipelineIds.StageShortlisted or PipelineIds.StageInterviewScheduled
                          || (switchedTrack && !PipelineIds.IsClientStage(stage.StageId)))
+                {
                     a.SubmittedToClient = null;
+                    a.SubmittedToClientOn = null;
+                }
 
                 // A candidate in the pipeline has been spoken to.
                 if (a.CallStatusId == PipelineIds.CallNotCalled)
@@ -290,6 +297,46 @@ namespace Ats.Api.Logic.Services
             _log.LogInformation("Pipeline stage set to {Stage} for {Changed} of {Selected} candidate(s) by user {UserId}; {Cancelled} open interview(s) cancelled",
                 stage!.Name, changed, ids.Count, me.UserId, cancelled);
             return await GetItemsAsync(me, ids, ct);
+        }
+
+        /// <summary>
+        /// Sends the profile to the client after internal Round 1 or Round 2 (agreed 23 Dec): the client name only, no date.
+        /// After Round 1 the client's round is Client Round 2; after Round 2 the HR Round is the client's manager round.
+        /// Only for client-hire requisitions, once that round is completed and recommended, and before the next round is booked.
+        /// </summary>
+        public async Task<PipelineItemDto> SubmitToClientAsync(int applicationId, SubmitToClientRequest? request, CancellationToken ct)
+        {
+            var me = CurrentUserContextHelper.GetRequiredUser();
+            var errors = new ValidationErrors();
+            var clientName = request?.ClientName?.Trim();
+            if (string.IsNullOrEmpty(clientName)) errors.Add("clientName", "Enter the client the profile is sent to.");
+            else if (clientName.Length > PipelineLimits.ClientNameMax) errors.Add("clientName", $"Keep the client name under {PipelineLimits.ClientNameMax} characters.");
+            else if (TextRules.Problem(clientName, TextKind.Text) is { } clientProblem) errors.Add("clientName", clientProblem);
+            errors.ThrowIfAny();
+
+            var a = await PipelineQuery(me).AsTracking().FirstOrDefaultAsync(x => x.ApplicationId == applicationId, ct)
+                ?? throw new DataNotFoundException("The candidate was not found in your pipeline.");
+            var round = a.Interviews.FirstOrDefault(i => i.StageId == a.StageId);
+            if (a.Requisition.HireType != HireTypes.Client) errors.Add("stageId", PipelineMessages.ClientHireOnly);
+            else if (!string.IsNullOrWhiteSpace(a.SubmittedToClient))
+                errors.Add("stageId", $"The profile is already with {a.SubmittedToClient}{(a.SubmittedToClientOn is DateOnly on ? $" (sent {on:dd MMM yyyy})" : string.Empty)}.");
+            else if (a.StageId is not (PipelineIds.StageRound1 or PipelineIds.StageRound2))
+                errors.Add("stageId", "A profile is sent to the client from Shortlisted (Client Submitted), or after internal Round 1 or Round 2.");
+            else if (round is null || round.Status != InterviewStatuses.Completed)
+                errors.Add("stageId", $"{a.PipelineStage?.Name} needs all its feedback before the profile goes to the client.");
+            else if (PipelineIds.IsRejectedOutcome(round.Outcome))
+                errors.Add("stageId", $"The panel did not recommend the candidate in {a.PipelineStage?.Name}, so the only next step is Rejected.");
+            else if (a.Interviews.Any(i => PipelineIds.RoundLevel(i.StageId) > PipelineIds.RoundLevel(a.StageId!.Value)))
+                errors.Add("stageId", "The next round is already booked. Cancel it first to send the profile to the client.");
+            errors.ThrowIfAny();
+
+            a.SubmittedToClient = clientName;
+            a.SubmittedToClientOn = AppClock.Today;
+            a.ModifiedBy = me.UserId;
+            a.ModifiedOn = DateTime.UtcNow;
+            await _context.SaveChangesAsync(ct);
+            _log.LogInformation("Application {ApplicationId} submitted to client after {Stage} by user {UserId}", applicationId, a.PipelineStage?.Name, me.UserId);
+            return (await GetItemsAsync(me, [applicationId], ct))[0];
         }
 
         public async Task<PipelineItemDto> SaveInterviewAsync(int applicationId, int stageId, SaveInterviewRequest? request, CancellationToken ct)

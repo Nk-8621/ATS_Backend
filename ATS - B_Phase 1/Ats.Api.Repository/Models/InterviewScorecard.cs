@@ -17,7 +17,7 @@ public partial class InterviewScorecard
 
     public byte OverallRating { get; set; }
 
-    [StringLength(15)]
+    [StringLength(20)]
     [Unicode(false)]
     public string Recommendation { get; set; } = null!;
 
