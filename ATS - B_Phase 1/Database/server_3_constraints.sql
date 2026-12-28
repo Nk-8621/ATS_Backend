@@ -422,7 +422,8 @@ GO
 
 -- Requisition codes (REQ-xxx) continue after the highest code already loaded, so new requisitions don't clash.
 DECLARE @next int = (SELECT ISNULL(MAX(TRY_CAST(SUBSTRING(ReqCode, 5, 10) AS int)), 110) + 1 FROM dbo.Requisitions WHERE ReqCode LIKE 'REQ-%');
-EXEC (N'ALTER SEQUENCE dbo.RequisitionCodeSeq RESTART WITH ' + CAST(@next AS nvarchar(10)));
+DECLARE @sql nvarchar(200) = N'ALTER SEQUENCE dbo.RequisitionCodeSeq RESTART WITH ' + CAST(@next AS nvarchar(10));
+EXEC sp_executesql @sql;
 GO
 
 -- Check: row counts (compare with the same query on your PC)
