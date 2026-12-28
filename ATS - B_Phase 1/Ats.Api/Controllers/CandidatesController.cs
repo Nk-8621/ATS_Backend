@@ -1,3 +1,4 @@
+
 using Ats.Api.AttributeFilters;
 using Ats.Api.Logic.Abstractions;
 using Ats.Api.Logic.DTO;
@@ -7,7 +8,6 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Ats.Api.Controllers
 {
-    /// <summary>Candidates across requisitions, and the manual "entered in KEKA" mark.</summary>
     [ApiController]
     [AuthorizeUser]
     public sealed class CandidatesController : ControllerBase
@@ -21,7 +21,6 @@ namespace Ats.Api.Controllers
             _candidateService = candidateService;
         }
 
-        /// <summary>Candidates of the user's requisitions; optional requisitionId, recruiterUserId (HR Manager).</summary>
         [HttpGet("api/candidates")]
         [ProducesResponseType(typeof(List<CandidateListItemDto>), StatusCodes.Status200OK)]
         public async Task<IActionResult> GetCandidates([FromQuery] int? requisitionId, [FromQuery] int? recruiterUserId, CancellationToken ct)
@@ -30,7 +29,6 @@ namespace Ats.Api.Controllers
             catch (Exception ex) { return _log.CreateHttpException("Error in GetCandidates API", ex); }
         }
 
-        /// <summary>The candidate record page: profile, requisition and documents.</summary>
         [HttpGet("api/candidates/{applicationId:int}")]
         [ProducesResponseType(typeof(CandidateDetailDto), StatusCodes.Status200OK)]
         [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
@@ -40,7 +38,6 @@ namespace Ats.Api.Controllers
             catch (Exception ex) { return _log.CreateHttpException("Error in GetCandidate API", ex); }
         }
 
-        /// <summary>The candidate's complete track on this requisition, newest first (India time).</summary>
         [HttpGet("api/candidates/{applicationId:int}/track")]
         [ProducesResponseType(typeof(List<TrackEventDto>), StatusCodes.Status200OK)]
         [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
@@ -50,7 +47,6 @@ namespace Ats.Api.Controllers
             catch (Exception ex) { return _log.CreateHttpException("Error in GetCandidateTrack API", ex); }
         }
 
-        /// <summary>Records that an offered / joined candidate was entered in KEKA (no integration in Phase 1).</summary>
         [HttpPost("api/applications/{applicationId:int}/keka-pushed")]
         [ProducesResponseType(typeof(CandidateListItemDto), StatusCodes.Status200OK)]
         [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
@@ -59,6 +55,22 @@ namespace Ats.Api.Controllers
         {
             try { return Ok(await _candidateService.MarkKekaPushedAsync(applicationId, ct)); }
             catch (Exception ex) { return _log.CreateHttpException("Error in MarkKekaPushed API", ex); }
+        }
+
+        [HttpDelete("api/candidates/{applicationId:int}")]
+        [ProducesResponseType(StatusCodes.Status204NoContent)]
+        [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
+        public async Task<IActionResult> DeleteCandidate(int applicationId, CancellationToken ct)
+        {
+            try
+            {
+                await _candidateService.DeleteCandidateAsync(applicationId, ct);
+                return NoContent();
+            }
+            catch (Exception ex)
+            {
+                return _log.CreateHttpException("Error in DeleteCandidate API", ex);
+            }
         }
     }
 }

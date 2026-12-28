@@ -117,6 +117,8 @@ namespace Ats.Api.Logic.DTO
         public string FullName { get; set; } = string.Empty;
         public string? Title { get; set; }
         public string? Department { get; set; }
+
+        public bool IsActive { get; set; }
         public int ThisWeek { get; set; }
         public int Upcoming { get; set; }
         public int PendingFeedback { get; set; }
@@ -124,7 +126,7 @@ namespace Ats.Api.Logic.DTO
         public List<string> RoundTypes { get; set; } = [];
     }
 
-    /// <summary>An active interview's time slot, for clash checks in the scheduling form.</summary>
+   
     public class BusySlotDto
     {
         public int InterviewId { get; set; }

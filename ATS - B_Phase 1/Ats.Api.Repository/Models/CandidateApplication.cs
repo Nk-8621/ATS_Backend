@@ -63,6 +63,10 @@ public partial class CandidateApplication
     [ForeignKey(nameof(StageId))]
     public virtual PipelineStage? PipelineStage { get; set; }
 
+    public bool IsDeleted { get; set; } = false;
+    public DateTime? DeletedAt { get; set; }
+    public int? DeletedBy { get; set; }
+
     /// <summary>Interview rounds (Round 1 / Round 2 / HR Round) of this application.</summary>
     public virtual ICollection<Interview> Interviews { get; set; } = new List<Interview>();
 }

@@ -111,33 +111,73 @@ namespace Ats.Api.Logic.Services
         public async Task<List<InterviewerDto>> GetPanelAsync(CancellationToken ct)
         {
             CurrentUserContextHelper.GetRequiredUser();
+
             var now = AppClock.Now;
             var weekStart = now.Date.AddDays(-(((int)now.DayOfWeek + 6) % 7));
             var weekEnd = weekStart.AddDays(7);
 
-            var interviewers = await _context.Interviewers.Where(i => i.IsActive).OrderBy(i => i.FullName).ToListAsync(ct);
-            var panel = await _context.InterviewPanelMembers
-                .Select(p => new { p.InterviewerId, p.Interview.ScheduledAt, p.Interview.DurationMin, p.Interview.Status, p.Interview.RoundType, Submitted = p.Interview.Scorecards.Any(s => s.InterviewerId == p.InterviewerId) })
+            // Return only active interview panel members.
+            // Inactive members remain in the database.
+            var interviewers = await _context.Interviewers
+                .AsNoTracking()
+                .Where(i => i.IsActive)
+                .OrderBy(i => i.FullName)
                 .ToListAsync(ct);
+
+            var panel = await _context.InterviewPanelMembers
+                .Select(p => new
+                {
+                    p.InterviewerId,
+                    p.Interview.ScheduledAt,
+                    p.Interview.DurationMin,
+                    p.Interview.Status,
+                    p.Interview.RoundType,
+                    Submitted = p.Interview.Scorecards.Any(
+                        s => s.InterviewerId == p.InterviewerId)
+                })
+                .ToListAsync(ct);
+
             var ratings = await _context.InterviewScorecards
                 .GroupBy(s => s.InterviewerId)
-                .Select(g => new { InterviewerId = g.Key, Avg = g.Average(s => (decimal)s.OverallRating) })
+                .Select(g => new
+                {
+                    InterviewerId = g.Key,
+                    Avg = g.Average(s => (decimal)s.OverallRating)
+                })
                 .ToListAsync(ct);
 
             return interviewers.Select(i =>
             {
-                var mine = panel.Where(p => p.InterviewerId == i.InterviewerId).ToList();
+                var mine = panel
+                    .Where(p => p.InterviewerId == i.InterviewerId)
+                    .ToList();
+
                 return new InterviewerDto
                 {
                     InterviewerId = i.InterviewerId,
                     FullName = i.FullName,
                     Title = i.Title,
                     Department = i.Department,
-                    ThisWeek = mine.Count(p => p.ScheduledAt >= weekStart && p.ScheduledAt < weekEnd),
+                    IsActive = i.IsActive,
+                    ThisWeek = mine.Count(p =>
+                        p.ScheduledAt >= weekStart &&
+                        p.ScheduledAt < weekEnd),
                     Upcoming = mine.Count(p => p.ScheduledAt > now),
-                    PendingFeedback = mine.Count(p => (p.Status == InterviewStatuses.Scheduled || p.Status == InterviewStatuses.Held) && p.ScheduledAt.AddMinutes(p.DurationMin) <= now && !p.Submitted),
-                    AverageRatingGiven = ratings.FirstOrDefault(r => r.InterviewerId == i.InterviewerId)?.Avg is decimal avg ? Math.Round(avg, 1) : null,
-                    RoundTypes = mine.Select(p => p.RoundType).Distinct().OrderBy(t => t).ToList()
+                    PendingFeedback = mine.Count(p =>
+                        (p.Status == InterviewStatuses.Scheduled ||
+                         p.Status == InterviewStatuses.Held) &&
+                        p.ScheduledAt.AddMinutes(p.DurationMin) <= now &&
+                        !p.Submitted),
+                    AverageRatingGiven =
+                        ratings.FirstOrDefault(r =>
+                            r.InterviewerId == i.InterviewerId)?.Avg is decimal avg
+                            ? Math.Round(avg, 1)
+                            : null,
+                    RoundTypes = mine
+                        .Select(p => p.RoundType)
+                        .Distinct()
+                        .OrderBy(t => t)
+                        .ToList()
                 };
             }).ToList();
         }
@@ -809,5 +849,115 @@ namespace Ats.Api.Logic.Services
         private static string Format(DateTime at) => at.ToString("dd MMM yyyy, HH:mm");
 
         private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+        public async Task<InterviewerDto> AddPanelMemberAsync(AddPanelMemberDto? request, CancellationToken ct)
+        {
+            CurrentUserContextHelper.GetRequiredUser();
+            if(request == null)
+            {
+                throw new ArgumentException("Panel member details are required");
+            }
+            var fullName = request.FullName.Trim();
+            var title = request.Title?.Trim();
+            var department = request.Department?.Trim();
+            var email = request.Email?.Trim();
+
+            if (string.IsNullOrWhiteSpace(fullName))
+            {
+                throw new ArgumentException("Panel member name is Required");
+            }
+            if (fullName.Length > 100)
+            {
+                throw new ArgumentException("member name character cannotexceed 100 characters");
+            }
+            if (title?.Length > 100)
+            {
+                throw new ArgumentException("Title character cannot exceed 100 characters");
+            }
+            if(department?.Length > 100)
+            {
+                throw new ArgumentException("Department character cannot exceed 100 characters ");
+            }
+            if (email != null)
+            {
+                if (email.Length > 254 ||
+                    !System.Net.Mail.MailAddress.TryCreate(email, out var address) ||
+                    !string.Equals(address.Address, email, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new ArgumentException("Please enter a valid email address.");
+                }
+
+                var emailExists = await _context.Interviewers.AnyAsync(i => i.Email != null && i.Email.ToLower() == email.ToLower(), ct);
+
+                if (emailExists)
+                    throw new ArgumentException("An interviewer with this email already exists.");
+            }
+            var interviers = new Interviewer
+            {
+                FullName = fullName,
+                Title = title,
+                Department = department,
+                Email = email,
+                IsActive = true,
+                CreatedOn = DateTime.UtcNow
+            };
+            await _context.Interviewers.AddAsync(interviers, ct);
+            await _context.SaveChangesAsync(ct);
+
+            return new InterviewerDto
+            {
+                InterviewerId = interviers.InterviewerId,
+                FullName = interviers.FullName,
+                Title = interviers.Title,
+                Department = interviers.Department,
+                IsActive = interviers.IsActive,
+                ThisWeek = 0,
+                Upcoming = 0,
+                PendingFeedback = 0,
+                AverageRatingGiven = null,
+                RoundTypes = []
+            };
+        }
+
+
+        public async Task DeletePanelMemberAsync(
+            int interviewerId,
+            CancellationToken ct)
+        {
+            CurrentUserContextHelper.GetRequiredUser();
+
+            if (interviewerId <= 0)
+            {
+                throw new ArgumentException("Invalid interviewer ID.", nameof(interviewerId));
+            }
+
+            var interviewer = await _context.Interviewers
+                .AsTracking()
+                .FirstOrDefaultAsync(
+                    x => x.InterviewerId == interviewerId,
+                    ct);
+
+            if (interviewer == null)
+            {
+                throw new DataNotFoundException(
+                    $"Interview panel member with ID {interviewerId} was not found.");
+            }
+
+            if (!interviewer.IsActive)
+            {
+                throw new InvalidOperationException(
+                    "The selected interview panel member is already disabled.");
+            }
+
+            interviewer.IsActive = false;
+
+            await _context.SaveChangesAsync(ct);
+
+            _log.LogInformation(
+                "Interview panel member {InterviewerId} ({FullName}) was successfully disabled.",
+                interviewer.InterviewerId,
+                interviewer.FullName);
+        }
+
     }
 }

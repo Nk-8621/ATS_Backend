@@ -21,7 +21,7 @@ Log.Logger = new LoggerConfiguration()
     .CreateBootstrapLogger();
 
 try
-{
+{ 
     Log.Information("Starting ATS API");
 
     builder.Host.UseSerilog((context, services, loggerConfig) =>

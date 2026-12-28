@@ -9,6 +9,8 @@ namespace Ats.Api.Logic.Abstractions
         Task<InterviewDetailDto> GetInterviewAsync(int interviewId, CancellationToken ct);
         Task<List<SchedulableCandidateDto>> GetSchedulableAsync(CancellationToken ct);
         Task<List<InterviewerDto>> GetPanelAsync(CancellationToken ct);
+
+        Task<InterviewerDto> AddPanelMemberAsync(AddPanelMemberDto? request, CancellationToken ct);
         Task<List<BusySlotDto>> GetBusySlotsAsync(DateOnly date, CancellationToken ct);
         Task<List<CriterionDto>> GetCriteriaAsync(string roundType, int applicationId, CancellationToken ct);
         Task<InterviewDetailDto> ScheduleAsync(SaveInterviewDetailsRequest? request, CancellationToken ct);
@@ -17,5 +19,6 @@ namespace Ats.Api.Logic.Abstractions
         Task<InterviewDetailDto> CancelAsync(int interviewId, CancelInterviewRequest? request, CancellationToken ct);
         Task<InterviewDetailDto> MarkHeldAsync(int interviewId, CancellationToken ct);
         Task<InterviewDetailDto> SaveScorecardAsync(int interviewId, int interviewerId, SaveScorecardRequest? request, CancellationToken ct);
+        Task DeletePanelMemberAsync(int interviewerId, CancellationToken ct);
     }
 }

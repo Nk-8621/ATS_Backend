@@ -34,6 +34,7 @@ namespace Ats.Api.Logic.DTO
         public DateTime? CallbackAt { get; set; }
         public DateTime? KekaPushedOn { get; set; }
         public DateTime CreatedOn { get; set; }
+        public bool IsDeleted { get; set; }
     }
 
     /// <summary>GET /api/candidates/{applicationId}: the candidate record page.</summary>

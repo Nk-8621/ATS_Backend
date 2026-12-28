@@ -58,6 +58,18 @@ namespace Ats.Api.Controllers
             catch (Exception ex) { return _log.CreateHttpException("Error in GetPanel API", ex); }
         }
 
+        [HttpPost("api/interview-panel")]
+        public async Task<IActionResult> AddPanelMember([FromBody] AddPanelMemberDto? request,CancellationToken ct)
+        {
+            try
+            {
+                 return Ok(await _interviewService.AddPanelMemberAsync(request, ct));
+
+            }catch(Exception ex)
+            {
+                return _log.CreateHttpException("Error occured while creating an interview panel member", ex);
+            }
+        }
         /// <summary>Active interviews on a day (yyyy-MM-dd), for clash checks while scheduling.</summary>
         [HttpGet("api/interviews/busy")]
         [ProducesResponseType(typeof(List<BusySlotDto>), StatusCodes.Status200OK)]
@@ -130,6 +142,18 @@ namespace Ats.Api.Controllers
         {
             try { return Ok(await _interviewService.SaveScorecardAsync(interviewId, interviewerId, request, ct)); }
             catch (Exception ex) { return _log.CreateHttpException("Error in SaveScorecard API", ex); }
+        }
+        [HttpDelete("api/interview-panel/{interviewerId:int}")]
+        public async Task<IActionResult> DeletePanelMember(int interviewerId,CancellationToken ct)
+        {
+            try
+            {
+                await _interviewService.DeletePanelMemberAsync(interviewerId, ct);
+                return Ok();
+            }catch(Exception ex)
+            {
+                return _log.CreateHttpException("Error occured while deleting the interviewer", ex);
+            }
         }
     }
 }
