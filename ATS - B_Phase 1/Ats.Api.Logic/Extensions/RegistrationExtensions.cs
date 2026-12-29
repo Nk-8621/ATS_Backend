@@ -26,6 +26,12 @@ namespace Ats.Api.Logic.Extensions
             services.AddScoped<IReportService, ReportService>();
             services.AddScoped<IResumeExtractService, ResumeExtractService>();
             services.Configure<AtsScoringOptions>(configuration.GetSection(AtsScoringOptions.SectionName));
+            services.Configure<DsScoringOptions>(configuration.GetSection(DsScoringOptions.SectionName));
+            services.AddHttpClient<IDsScoringClient, DsScoringClient>((sp, http) =>
+            {
+                var ds = configuration.GetSection(DsScoringOptions.SectionName).Get<DsScoringOptions>() ?? new DsScoringOptions();
+                http.Timeout = TimeSpan.FromSeconds(Math.Clamp(ds.TimeoutSeconds, 3, 120));
+            });
 
             return services;
         }

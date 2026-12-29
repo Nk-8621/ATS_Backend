@@ -24,6 +24,9 @@ namespace Ats.Api.Logic.Services
     /// - The scoring app picks Pending rows (marked Processing so no one else gets them) and answers by RequestId.
     ///   A row picked but not answered within AtsScoring:StuckAfterMinutes is offered again.
     /// - A score is "outdated" when a newer resume is uploaded or the JD is changed after it was requested.
+    /// - With DsScoring:Enabled, Generate sends the candidates straight to the DS app (one batch per requisition) and marks
+    ///   them Processing; the DS app answers each one on the same result / failed endpoints. Pick-up is then not used.
+    ///   If the DS app cannot be reached the candidates are marked Failed at once, so HR can click Retry.
     /// </summary>
     public sealed class AtsScoreService : IAtsScoreService
     {
@@ -33,17 +36,23 @@ namespace Ats.Api.Logic.Services
         private readonly IApplicationDbContext _context;
         private readonly IFileStorageService _fileStorage;
         private readonly AtsScoringOptions _options;
+        private readonly DsScoringOptions _dsOptions;
+        private readonly IDsScoringClient _ds;
         private readonly ILogger<AtsScoreService> _log;
 
         public AtsScoreService(
             IApplicationDbContext context,
             IFileStorageService fileStorage,
             IOptions<AtsScoringOptions> options,
+            IOptions<DsScoringOptions> dsOptions,
+            IDsScoringClient ds,
             ILogger<AtsScoreService> log)
         {
             _context = context;
             _fileStorage = fileStorage;
             _options = options.Value;
+            _dsOptions = dsOptions.Value;
+            _ds = ds;
             _log = log;
         }
 
@@ -78,12 +87,14 @@ namespace Ats.Api.Logic.Services
 
             var resumes = await CurrentResumesAsync(applications.Select(a => a.CandidateId).Distinct().ToList(), ct);
             var jdUpdated = await JdUpdatedOnAsync(applications.Select(a => a.RequisitionId).Distinct().ToList(), ct);
+            if (_dsOptions.Enabled) await FailUnansweredAsync(ids, ct);
             var open = await _context.AtsScoreRequests
                 .Where(r => ids.Contains(r.ApplicationId) && OpenStatuses.Contains(r.Status))
                 .Select(r => r.ApplicationId)
                 .ToListAsync(ct);
 
             var response = new GenerateAtsScoresResponse();
+            var queued = new List<AtsScoreRequest>();
             foreach (var a in applications.OrderBy(a => a.Candidate.FullName))
             {
                 string? reason =
@@ -97,14 +108,16 @@ namespace Ats.Api.Logic.Services
                     continue;
                 }
 
-                _context.AtsScoreRequests.Add(new AtsScoreRequest
+                var row = new AtsScoreRequest
                 {
                     ApplicationId = a.ApplicationId,
                     ResumeDocumentId = resumes[a.CandidateId],
                     JdUpdatedOn = jdUpdated[a.RequisitionId],
                     Status = AtsScoreStatuses.Pending,
                     RequestedBy = me.UserId
-                });
+                };
+                _context.AtsScoreRequests.Add(row);
+                queued.Add(row);
                 response.Queued++;
             }
 
@@ -124,6 +137,8 @@ namespace Ats.Api.Logic.Services
 
             _log.LogInformation("ATS score requested for {Queued} candidate(s), {Skipped} skipped, by user {UserId}",
                 response.Queued, response.Skipped.Count, me.UserId);
+
+            if (_dsOptions.Enabled && queued.Count > 0) await SendToDsAsync(queued.Select(r => r.RequestId).ToList(), ct);
 
             var latest = await GetLatestAsync(ids, ct);
             response.Scores = latest.Values.ToList();
@@ -186,6 +201,13 @@ namespace Ats.Api.Logic.Services
 
         public async Task<List<AtsScoringWorkItemDto>> ClaimPendingAsync(int? take, CancellationToken ct)
         {
+            // With one-click DS scoring the ATS sends the work itself; nothing is handed out for pick-up.
+            if (_dsOptions.Enabled)
+            {
+                _log.LogInformation("Pick-up of ATS score requests skipped: DsScoring is enabled (Generate sends them to the DS app)");
+                return [];
+            }
+
             var count = Math.Clamp(take ?? AtsScoreLimits.DefaultTake, 1, AtsScoreLimits.MaxTake);
             var now = DateTime.UtcNow;
             var stuckBefore = now.AddMinutes(-Math.Max(1, _options.StuckAfterMinutes));
@@ -285,6 +307,96 @@ namespace Ats.Api.Logic.Services
             await _context.SaveChangesAsync(ct);
 
             _log.LogWarning("ATS score request {RequestId} failed: {Reason}", requestId, reason);
+        }
+
+        // ------------------------------------------------------------------ one-click DS scoring
+
+        /// <summary>Marks the new requests Processing and sends them to the DS app, one batch per requisition (max 50 each).</summary>
+        private async Task SendToDsAsync(List<int> requestIds, CancellationToken ct)
+        {
+            var rows = await _context.AtsScoreRequests.AsTracking()
+                .Include(r => r.ResumeDocument)
+                .Include(r => r.Application).ThenInclude(a => a.Candidate)
+                .Include(r => r.Application).ThenInclude(a => a.Requisition)
+                .Where(r => requestIds.Contains(r.RequestId))
+                .OrderBy(r => r.RequestId)
+                .ToListAsync(ct);
+            var requisitionIds = rows.Select(r => r.Application.RequisitionId).Distinct().ToList();
+            var jds = await _context.JobDescriptions
+                .Include(j => j.JdDocument)
+                .Where(j => requisitionIds.Contains(j.RequisitionId))
+                .ToListAsync(ct);
+
+            // Processing before sending: the DS app may answer before this method ends.
+            var now = DateTime.UtcNow;
+            var token = Guid.NewGuid();
+            foreach (var row in rows)
+            {
+                row.Status = AtsScoreStatuses.Processing;
+                row.PickedOn = now;
+                row.ClaimToken = token;
+            }
+            await _context.SaveChangesAsync(ct);
+
+            foreach (var group in rows.GroupBy(r => r.Application.RequisitionId))
+            {
+                var requisition = group.First().Application.Requisition;
+                var jd = jds.FirstOrDefault(j => j.RequisitionId == group.Key);
+                foreach (var chunk in group.Chunk(DsScoringLimits.MaxBatch))
+                {
+                    var batch = new DsScoringBatch
+                    {
+                        ReqId = requisition.RequisitionId,
+                        ReqCode = requisition.ReqCode,
+                        RoleName = requisition.Title,
+                        JdFileName = jd?.JdDocument?.StoredFileName,
+                        JdText = JdText(requisition.Title, jd),
+                        JdKeySkills = SplitSkills(jd?.KeySkills),
+                        JdUpdatedOn = chunk[0].JdUpdatedOn.ToString("yyyy-MM-ddTHH:mm:ss.fffffff", System.Globalization.CultureInfo.InvariantCulture),
+                        Candidates = chunk.Select(r => new DsScoringCandidate
+                        {
+                            RequestId = r.RequestId,
+                            ApplicationId = r.ApplicationId,
+                            CandidateId = r.Application.CandidateId,
+                            CandidateName = r.Application.Candidate.FullName,
+                            ResumeFileName = r.ResumeDocument.StoredFileName,
+                            ResumeOriginalName = r.ResumeDocument.OriginalFileName,
+                            ResumeDocumentId = r.ResumeDocumentId
+                        }).ToList()
+                    };
+
+                    var reason = await _ds.SendBatchAsync(batch, CancellationToken.None);
+                    if (reason == null)
+                    {
+                        _log.LogInformation("Sent {Count} candidate(s) of requisition {RequisitionId} to the DS app", chunk.Length, group.Key);
+                        continue;
+                    }
+
+                    foreach (var row in chunk)
+                    {
+                        row.Status = AtsScoreStatuses.Failed;
+                        row.FailReason = reason.Length > AtsScoreLimits.FailReason ? reason[..AtsScoreLimits.FailReason] : reason;
+                        row.CompletedOn = DateTime.UtcNow;
+                    }
+                    await _context.SaveChangesAsync(CancellationToken.None);
+                    _log.LogWarning("{Count} ATS score request(s) failed to reach the DS app: {Reason}", chunk.Length, reason);
+                }
+            }
+        }
+
+        /// <summary>A request sent to the DS app but not answered within AtsScoring:StuckAfterMinutes is closed, so HR can send it again.</summary>
+        private async Task FailUnansweredAsync(List<int> applicationIds, CancellationToken ct)
+        {
+            var minutes = Math.Max(1, _options.StuckAfterMinutes);
+            var before = DateTime.UtcNow.AddMinutes(-minutes);
+            var reason = $"No answer from the DS app within {minutes} minutes. Click Retry.";
+            var closed = await _context.AtsScoreRequests
+                .Where(r => applicationIds.Contains(r.ApplicationId) && r.Status == AtsScoreStatuses.Processing && r.PickedOn < before)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(r => r.Status, AtsScoreStatuses.Failed)
+                    .SetProperty(r => r.FailReason, reason)
+                    .SetProperty(r => r.CompletedOn, DateTime.UtcNow), ct);
+            if (closed > 0) _log.LogWarning("{Count} unanswered ATS score request(s) closed before a new Generate", closed);
         }
 
         // ------------------------------------------------------------------ helpers

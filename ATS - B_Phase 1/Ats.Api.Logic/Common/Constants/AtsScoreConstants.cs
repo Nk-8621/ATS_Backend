@@ -19,4 +19,10 @@ namespace Ats.Api.Logic.Common.Constants
         public const int SkillLength = 100;
         public const int FailReason = 500;
     }
+
+    public static class DsScoringLimits
+    {
+        /// <summary>Most candidates in one batch to the DS app (its own limit is 50).</summary>
+        public const int MaxBatch = 50;
+    }
 }
