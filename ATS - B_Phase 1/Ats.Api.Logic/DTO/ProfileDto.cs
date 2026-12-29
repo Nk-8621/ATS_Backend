@@ -32,5 +32,11 @@ namespace Ats.Api.Logic.DTO
         /// <summary>Latest ATS score state; null if never requested.</summary>
         public AtsScoreDto? AtsScore { get; set; }
         public DateTime CreatedOn { get; set; }
+
+        /// <summary>Only on "add": the person was already saved (same mobile or email), so their saved profile was added to this requisition.</summary>
+        public bool ExistingProfile { get; set; }
+
+        /// <summary>Only on "add" of an existing profile: the other requisitions the candidate is on.</summary>
+        public List<string>? OtherRequisitions { get; set; }
     }
 }

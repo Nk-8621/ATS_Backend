@@ -20,7 +20,10 @@ namespace Ats.Api.Logic.Services
     /// Business rules for candidate profiles (Requisitions → Profiles):
     /// - Profiles belong to a requisition. Recruiters see and change only their own requisitions' profiles; the HR Manager all.
     /// - Name, mobile, email and experience are required; CTC is required when experience is more than 0.
-    /// - Mobile and email are unique across all candidates: a duplicate is blocked with a message.
+    /// - Mobile and email are unique across all candidates (one candidate record per person).
+    /// - One candidate can be on many requisitions, but only once on the same requisition (29 Dec): adding a person whose
+    ///   mobile or email is already saved adds that existing profile to this requisition (saved details kept), or is blocked
+    ///   with who added them when they are already on it.
     /// - Resume (PDF/DOC/DOCX) and PAN copy (PDF/JPG/PNG), up to 500 KB each, are attached after the profile is saved.
     ///   A new file replaces the old one (the old one is marked deleted).
     /// - A new profile starts as Not called / Pending screening.
@@ -83,7 +86,13 @@ namespace Ats.Api.Logic.Services
                 closed.Add("requisitionId", "This requisition is closed. Reopen it to add candidates.");
                 closed.ThrowIfAny();
             }
-            var values = await ValidateAsync(request, existingCandidateId: null, ct);
+            // Same person already saved (same mobile or email)? Then this adds that profile to the requisition.
+            var existing = await FindSavedCandidateAsync(request, ct);
+            var values = await ValidateAsync(request, existing?.CandidateId, ct);
+            if (existing is not null)
+            {
+                return await AddExistingCandidateAsync(requisition, existing, me, ct);
+            }
 
             var candidate = new Candidate { CreatedBy = me.UserId };
             values.ApplyTo(candidate);
@@ -115,6 +124,74 @@ namespace Ats.Api.Logic.Services
             _log.LogInformation("Candidate {CandidateId} added to {ReqCode} by user {UserId}",
                 candidate.CandidateId, requisition.ReqCode, me.UserId);
             return await GetProfileAsync(requisitionId, candidate.CandidateId, ct);
+        }
+
+        /// <summary>
+        /// The saved candidate with this mobile or email, or null. Mobile of one person and email of another is a mistake: blocked.
+        /// </summary>
+        private async Task<Candidate?> FindSavedCandidateAsync(SaveProfileRequest? request, CancellationToken ct)
+        {
+            var mobile = NormalizeMobile(request?.Mobile);
+            var email = Clean(request?.Email)?.ToLowerInvariant();
+            if (mobile is null && email is null) return null;
+            var matches = await _context.Candidates.AsNoTracking()
+                .Where(c => (mobile != null && c.Mobile == mobile) || (email != null && c.Email == email))
+                .ToListAsync(ct);
+            if (matches.Count > 1)
+            {
+                var byMobile = matches.First(c => c.Mobile == mobile);
+                var byEmail = matches.First(c => string.Equals(c.Email, email, StringComparison.OrdinalIgnoreCase));
+                throw new ValidationFailedException(new Dictionary<string, string[]>
+                {
+                    ["mobile"] = [$"This mobile number is saved for {byMobile.FullName}."],
+                    ["email"] = [$"This email is saved for {byEmail.FullName}."]
+                }, "The mobile number and the email belong to two different saved candidates. Check the details.");
+            }
+            return matches.FirstOrDefault();
+        }
+
+        /// <summary>Adds an already saved candidate to this requisition (their saved details are kept), unless they are on it already.</summary>
+        private async Task<ProfileDto> AddExistingCandidateAsync(Requisition requisition, Candidate existing, UserDetail me, CancellationToken ct)
+        {
+            var onThis = await _context.CandidateApplications.AsNoTracking()
+                .Where(a => a.CandidateId == existing.CandidateId && a.RequisitionId == requisition.RequisitionId)
+                .Select(a => new { a.IsActive, a.CreatedOn, a.CreatedBy })
+                .FirstOrDefaultAsync(ct);
+            if (onThis is not null)
+            {
+                var addedBy = await _context.Users.AsNoTracking().Where(u => u.UserId == onThis.CreatedBy).Select(u => u.FullName).FirstOrDefaultAsync(ct);
+                var message = onThis.IsActive
+                    ? $"{existing.FullName} is already on {requisition.ReqCode} (added by {addedBy ?? "another user"} on {onThis.CreatedOn:dd MMM yyyy})."
+                    : $"{existing.FullName} was added to {requisition.ReqCode} earlier and removed; restore that profile instead of adding it again.";
+                throw new ValidationFailedException(new Dictionary<string, string[]>
+                {
+                    ["mobile"] = [message],
+                    ["email"] = [message]
+                }, message);
+            }
+
+            var application = new CandidateApplication
+            {
+                RequisitionId = requisition.RequisitionId,
+                CandidateId = existing.CandidateId,
+                CallStatusId = ApplicationDefaults.CallStatusNotCalled,
+                ScreeningStatusId = ApplicationDefaults.ScreeningPending,
+                StageId = null,
+                IsActive = true,
+                CreatedBy = me.UserId
+            };
+            _context.CandidateApplications.Add(application);
+            AddAudit(existing.CandidateId, AuditActions.Update, $"Existing profile added to {requisition.ReqCode}: {existing.FullName}", me.UserId);
+            await SaveChangesCheckingDuplicatesAsync(ct);
+
+            _log.LogInformation("Existing candidate {CandidateId} added to {ReqCode} by user {UserId}", existing.CandidateId, requisition.ReqCode, me.UserId);
+            var profile = await GetProfileAsync(requisition.RequisitionId, existing.CandidateId, ct);
+            profile.OtherRequisitions = await _context.CandidateApplications.AsNoTracking()
+                .Where(a => a.CandidateId == existing.CandidateId && a.RequisitionId != requisition.RequisitionId && a.IsActive && !a.Requisition.IsDeleted)
+                .Select(a => a.Requisition.ReqCode)
+                .ToListAsync(ct);
+            profile.ExistingProfile = true;
+            return profile;
         }
 
         public async Task<ProfileDto> UpdateProfileAsync(int requisitionId, int candidateId, SaveProfileRequest? request, CancellationToken ct)

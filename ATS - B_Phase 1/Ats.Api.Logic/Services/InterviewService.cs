@@ -469,9 +469,32 @@ namespace Ats.Api.Logic.Services
             Consolidate(interview, interviewerId, card);
             interview.ModifiedBy = me.UserId;
             interview.ModifiedOn = DateTime.UtcNow;
+            await MoveToRejectedIfPanelRejectedAsync(interview, me, ct);
             await _context.SaveChangesAsync(ct);
             if (tx is not null) await tx.CommitAsync(ct);
             return await LoadDetailAsync(me, interviewId, ct);
+        }
+
+        /// <summary>
+        /// The panel did not recommend the candidate (all scorecards in, outcome Not Recommend): the candidate moves to
+        /// Rejected straight away and their other open interviews are cancelled (testing feedback, 29 Dec).
+        /// The HR Manager can still move the candidate back if a scorecard is corrected later.
+        /// </summary>
+        private async Task MoveToRejectedIfPanelRejectedAsync(Interview interview, UserDetail me, CancellationToken ct)
+        {
+            var application = interview.Application;
+            if (interview.Status != InterviewStatuses.Completed || !PipelineIds.IsRejectedOutcome(interview.Outcome)
+                || application.StageId == PipelineIds.StageRejected) return;
+
+            var stages = await StageNamesAsync(ct);
+            AddStageHistory(application.ApplicationId, application.StageId is byte from ? stages.GetValueOrDefault(from) : null,
+                stages.GetValueOrDefault(PipelineIds.StageRejected, "Rejected"), me);
+            application.StageId = PipelineIds.StageRejected;
+            application.ModifiedBy = me.UserId;
+            application.ModifiedOn = DateTime.UtcNow;
+            var cancelled = await OpenInterviews.CancelAsync(_context, [application.ApplicationId], PipelineMessages.CandidateRejected, me.UserId, ct);
+            _log.LogInformation("Application {ApplicationId} moved to Rejected after the panel's Not Recommend in interview {InterviewId}; {Cancelled} open interview(s) cancelled",
+                application.ApplicationId, interview.InterviewId, cancelled);
         }
 
         /// <summary>All scorecards in → Completed with the majority recommendation; otherwise back to Scheduled.</summary>

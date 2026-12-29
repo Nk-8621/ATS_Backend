@@ -50,6 +50,8 @@ namespace Ats.Api
 
             // Profiles (resume and PAN are added by ProfileService from the Documents table)
             CreateMap<CandidateApplication, ProfileDto>()
+                .ForMember(d => d.ExistingProfile, o => o.Ignore())
+                .ForMember(d => d.OtherRequisitions, o => o.Ignore())
                 .ForMember(d => d.FullName, o => o.MapFrom(s => s.Candidate.FullName))
                 .ForMember(d => d.Mobile, o => o.MapFrom(s => s.Candidate.Mobile))
                 .ForMember(d => d.Email, o => o.MapFrom(s => s.Candidate.Email))
