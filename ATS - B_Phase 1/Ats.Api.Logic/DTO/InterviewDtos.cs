@@ -120,6 +120,8 @@ namespace Ats.Api.Logic.DTO
         public string FullName { get; set; } = string.Empty;
         public string? Title { get; set; }
         public string? Department { get; set; }
+        /// <summary>False for a panel member who was removed (kept for past interviews).</summary>
+        public bool IsActive { get; set; }
         public int ThisWeek { get; set; }
         public int Upcoming { get; set; }
         public int PendingFeedback { get; set; }

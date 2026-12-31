@@ -136,6 +136,7 @@ namespace Ats.Api.Logic.Services
                     FullName = i.FullName,
                     Title = i.Title,
                     Department = i.Department,
+                    IsActive = i.IsActive,
                     ThisWeek = mine.Count(p => p.ScheduledAt >= weekStart && p.ScheduledAt < weekEnd),
                     Upcoming = mine.Count(p => p.ScheduledAt > now),
                     PendingFeedback = mine.Count(p => (p.Status == InterviewStatuses.Scheduled || p.Status == InterviewStatuses.Held) && p.ScheduledAt.AddMinutes(p.DurationMin) <= now && !p.Submitted),
@@ -671,9 +672,9 @@ namespace Ats.Api.Logic.Services
                 .OrderBy(i => i.ScheduledAt).ToListAsync(ct);
             var recorders = await _context.Users.Where(u => interview.Scorecards.Select(s => s.RecordedBy).Contains(u.UserId) || u.UserId == interview.CreatedBy)
                 .ToDictionaryAsync(u => u.UserId, u => u.FullName, ct);
-            var docs = await _context.Documents
-                .Where(d => d.OwnerType == DocumentOwnerTypes.Candidate && d.OwnerId == a.CandidateId && !d.IsDeleted)
-                .Select(d => d.DocType).ToListAsync(ct);
+            var hasPan = await _context.Documents
+                .AnyAsync(d => d.OwnerType == DocumentOwnerTypes.Candidate && d.OwnerId == a.CandidateId && d.DocType == DocumentTypes.Pan && !d.IsDeleted, ct);
+            var hasResume = await CurrentResumes.ForApplicationAsync(_context, a.ApplicationId, a.CandidateId, ct) != null;
 
             var dto = new InterviewDetailDto();
             Fill(dto, interview);
@@ -695,8 +696,8 @@ namespace Ats.Api.Logic.Services
                 HireType = a.Requisition.HireType,
                 ClientName = a.Requisition.ClientName,
                 RequisitionLocation = a.Requisition.Location,
-                HasResume = docs.Contains(DocumentTypes.Resume),
-                HasPan = docs.Contains(DocumentTypes.Pan),
+                HasResume = hasResume,
+                HasPan = hasPan,
                 JdFileName = a.Requisition.JobDescription?.JdDocument is { IsDeleted: false } jdDoc ? jdDoc.OriginalFileName : null
             };
             dto.Criteria = await CriteriaForAsync(interview.RoundType, a.Requisition.JobDescription?.KeySkills, ct);
@@ -847,5 +848,72 @@ namespace Ats.Api.Logic.Services
         private static string Format(DateTime at) => at.ToString("dd MMM yyyy, HH:mm");
 
         private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+        // ------------------------------------------------------------------ panel members
+
+        private static readonly Regex PanelNamePattern = new(@"^\p{L}[\p{L}\p{M} .-]*$", RegexOptions.Compiled);
+        private static readonly Regex PanelEmailPattern = new(@"^[A-Za-z0-9_%+'-]+(\.[A-Za-z0-9_%+'-]+)*@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$", RegexOptions.Compiled);
+
+        /// <summary>
+        /// Adds an interview panel member (Sameer, 28 Dec): name required (letters, spaces, dots, hyphens; up to 100),
+        /// title and department optional (up to 100), email optional (valid, unique among panel members).
+        /// </summary>
+        public async Task<InterviewerDto> AddPanelMemberAsync(AddPanelMemberDto? request, CancellationToken ct)
+        {
+            var me = CurrentUserContextHelper.GetRequiredUser();
+            var fullName = Clean(request?.FullName);
+            var title = Clean(request?.Title);
+            var department = Clean(request?.Department);
+            var email = Clean(request?.Email)?.ToLowerInvariant();
+
+            var errors = new ValidationErrors();
+            if (fullName is null) errors.Add("fullName", "Enter the panel member's name.");
+            else if (fullName.Length > 100) errors.Add("fullName", "Keep the name within 100 characters.");
+            else if (!PanelNamePattern.IsMatch(fullName)) errors.Add("fullName", "Use letters only (spaces, dots and hyphens are allowed).");
+            if (title?.Length > 100) errors.Add("title", "Keep the title within 100 characters.");
+            if (department?.Length > 100) errors.Add("department", "Keep the department within 100 characters.");
+            if (email is not null && (email.Length > 254 || !PanelEmailPattern.IsMatch(email))) errors.Add("email", "Enter a valid email address.");
+            else if (email is not null && await _context.Interviewers.AnyAsync(i => i.Email != null && i.Email.ToLower() == email, ct))
+                errors.Add("email", "A panel member with this email already exists.");
+            errors.ThrowIfAny();
+
+            var interviewer = new Interviewer
+            {
+                FullName = fullName!,
+                Title = title,
+                Department = department,
+                Email = email,
+                IsActive = true,
+                CreatedOn = DateTime.UtcNow
+            };
+            _context.Interviewers.Add(interviewer);
+            await _context.SaveChangesAsync(ct);
+            _log.LogInformation("Panel member {InterviewerId} ({FullName}) added by user {UserId}", interviewer.InterviewerId, interviewer.FullName, me.UserId);
+
+            return new InterviewerDto
+            {
+                InterviewerId = interviewer.InterviewerId,
+                FullName = interviewer.FullName,
+                Title = interviewer.Title,
+                Department = interviewer.Department,
+                IsActive = true,
+                RoundTypes = []
+            };
+        }
+
+        /// <summary>
+        /// Removes a panel member from the panel (soft delete: IsActive = false). They stay on their past and already
+        /// booked interviews, but can no longer be chosen for new ones.
+        /// </summary>
+        public async Task DeletePanelMemberAsync(int interviewerId, CancellationToken ct)
+        {
+            var me = CurrentUserContextHelper.GetRequiredUser();
+            var interviewer = await _context.Interviewers.AsTracking()
+                .FirstOrDefaultAsync(i => i.InterviewerId == interviewerId && i.IsActive, ct)
+                ?? throw new DataNotFoundException("The panel member was not found.");
+            interviewer.IsActive = false;
+            await _context.SaveChangesAsync(ct);
+            _log.LogInformation("Panel member {InterviewerId} ({FullName}) removed by user {UserId}", interviewer.InterviewerId, interviewer.FullName, me.UserId);
+        }
     }
 }

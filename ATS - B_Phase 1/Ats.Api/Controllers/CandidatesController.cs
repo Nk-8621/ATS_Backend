@@ -60,5 +60,19 @@ namespace Ats.Api.Controllers
             try { return Ok(await _candidateService.MarkKekaPushedAsync(applicationId, ct)); }
             catch (Exception ex) { return _log.CreateHttpException("Error in MarkKekaPushed API", ex); }
         }
+
+        /// <summary>Deletes a candidate added by mistake from this requisition (soft delete; open interviews are cancelled).</summary>
+        [HttpDelete("api/candidates/{applicationId:int}")]
+        [ProducesResponseType(StatusCodes.Status204NoContent)]
+        [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
+        public async Task<IActionResult> DeleteCandidate(int applicationId, CancellationToken ct)
+        {
+            try
+            {
+                await _candidateService.DeleteCandidateAsync(applicationId, ct);
+                return NoContent();
+            }
+            catch (Exception ex) { return _log.CreateHttpException("Error in DeleteCandidate API", ex); }
+        }
     }
 }

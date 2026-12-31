@@ -7,6 +7,7 @@ namespace Ats.Api.Repository.Models;
 /// <summary>
 /// An uploaded file. The file itself is on disk (FileStorage:RootPath/{DocType}/{StoredFileName});
 /// this row keeps its details. Owner is a Requisition (DocType JD) or a Candidate (Resume, PAN).
+/// A resume uploaded on a requisition also has ApplicationId (one resume per requisition, script 23).
 /// </summary>
 [Table("Documents")]
 public partial class Document
@@ -19,6 +20,9 @@ public partial class Document
     public string OwnerType { get; set; } = null!;
 
     public int OwnerId { get; set; }
+
+    /// <summary>The application (candidate + requisition) a resume was uploaded for; NULL for older resumes, PAN and JD.</summary>
+    public int? ApplicationId { get; set; }
 
     [StringLength(10)]
     [Unicode(false)]

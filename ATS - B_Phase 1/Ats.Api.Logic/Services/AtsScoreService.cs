@@ -76,7 +76,7 @@ namespace Ats.Api.Logic.Services
                 throw new DataNotFoundException("One or more candidates were not found.");
             }
 
-            var resumes = await CurrentResumesAsync(applications.Select(a => a.CandidateId).Distinct().ToList(), ct);
+            var resumes = await CurrentResumesAsync(applications.Select(a => (a.ApplicationId, a.CandidateId)).ToList(), ct);
             var jdUpdated = await JdUpdatedOnAsync(applications.Select(a => a.RequisitionId).Distinct().ToList(), ct);
             var open = await _context.AtsScoreRequests
                 .Where(r => ids.Contains(r.ApplicationId) && OpenStatuses.Contains(r.Status))
@@ -88,7 +88,7 @@ namespace Ats.Api.Logic.Services
             {
                 string? reason =
                     open.Contains(a.ApplicationId) ? "A score is already being generated." :
-                    !resumes.ContainsKey(a.CandidateId) ? "Upload a resume first." :
+                    !resumes.ContainsKey(a.ApplicationId) ? "Upload a resume first." :
                     !jdUpdated.ContainsKey(a.RequisitionId) ? "Add a JD to the requisition first." :
                     null;
                 if (reason != null)
@@ -100,7 +100,7 @@ namespace Ats.Api.Logic.Services
                 _context.AtsScoreRequests.Add(new AtsScoreRequest
                 {
                     ApplicationId = a.ApplicationId,
-                    ResumeDocumentId = resumes[a.CandidateId],
+                    ResumeDocumentId = resumes[a.ApplicationId],
                     JdUpdatedOn = jdUpdated[a.RequisitionId],
                     Status = AtsScoreStatuses.Pending,
                     RequestedBy = me.UserId
@@ -155,7 +155,7 @@ namespace Ats.Api.Logic.Services
                 .Where(a => ids.Contains(a.ApplicationId))
                 .Select(a => new { a.ApplicationId, a.CandidateId, a.RequisitionId })
                 .ToListAsync(ct);
-            var resumes = await CurrentResumesAsync(apps.Select(a => a.CandidateId).Distinct().ToList(), ct);
+            var resumes = await CurrentResumesAsync(apps.Select(a => (a.ApplicationId, a.CandidateId)).ToList(), ct);
             var jdUpdated = await JdUpdatedOnAsync(apps.Select(a => a.RequisitionId).Distinct().ToList(), ct);
 
             var result = new Dictionary<int, AtsScoreDto>();
@@ -164,7 +164,7 @@ namespace Ats.Api.Logic.Services
                 var done = rows.Where(r => r.ApplicationId == latest.ApplicationId && lastDoneIds.Contains(r.RequestId)).MaxBy(r => r.RequestId);
                 var app = apps.First(a => a.ApplicationId == latest.ApplicationId);
                 var outdated = done != null && (
-                    !resumes.TryGetValue(app.CandidateId, out var resumeId) || resumeId != done.ResumeDocumentId ||
+                    !resumes.TryGetValue(app.ApplicationId, out var resumeId) || resumeId != done.ResumeDocumentId ||
                     !jdUpdated.TryGetValue(app.RequisitionId, out var jdOn) || jdOn > done.JdUpdatedOn);
 
                 result[latest.ApplicationId] = new AtsScoreDto
@@ -305,16 +305,9 @@ namespace Ats.Api.Logic.Services
             return row;
         }
 
-        /// <summary>Current (not replaced) resume DocumentId per candidate.</summary>
-        private async Task<Dictionary<int, int>> CurrentResumesAsync(List<int> candidateIds, CancellationToken ct)
-        {
-            var docs = await _context.Documents
-                .Where(d => d.OwnerType == DocumentOwnerTypes.Candidate && d.DocType == DocumentTypes.Resume
-                         && !d.IsDeleted && candidateIds.Contains(d.OwnerId))
-                .Select(d => new { d.OwnerId, d.DocumentId })
-                .ToListAsync(ct);
-            return docs.GroupBy(d => d.OwnerId).ToDictionary(g => g.Key, g => g.Max(d => d.DocumentId));
-        }
+        /// <summary>Current resume DocumentId per ApplicationId (one resume per requisition, see CurrentResumes).</summary>
+        private async Task<Dictionary<int, int>> CurrentResumesAsync(List<(int ApplicationId, int CandidateId)> applications, CancellationToken ct) =>
+            (await CurrentResumes.ForApplicationsAsync(_context, applications, ct)).ToDictionary(r => r.Key, r => r.Value.DocumentId);
 
         /// <summary>When each requisition's JD was last changed (requisitions without a JD are left out).</summary>
         private async Task<Dictionary<int, DateTime>> JdUpdatedOnAsync(List<int> requisitionIds, CancellationToken ct)

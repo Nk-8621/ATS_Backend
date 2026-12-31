@@ -75,12 +75,12 @@ namespace Ats.Api.Logic.Services
             var extra = await _context.CandidateApplications.AsNoTracking().Where(a => a.ApplicationId == applicationId)
                 .Select(a => new { a.Candidate.Qualification, a.Requisition.HireType, a.Requisition.ClientName, a.Requisition.Location, a.Requisition.Status })
                 .FirstAsync(ct);
-            var docs = await _context.Documents.AsNoTracking()
-                .Where(d => d.OwnerType == DocumentOwnerTypes.Candidate && d.OwnerId == item.CandidateId && !d.IsDeleted)
-                .OrderByDescending(d => d.UploadedOn)
-                .Select(d => new { d.DocumentId, d.DocType, d.OriginalFileName })
-                .ToListAsync(ct);
-            DocumentDto? Doc(string type) => docs.Where(d => d.DocType == type).Select(d => new DocumentDto { DocumentId = d.DocumentId, FileName = d.OriginalFileName }).FirstOrDefault();
+            var pan = await _context.Documents.AsNoTracking()
+                .Where(d => d.OwnerType == DocumentOwnerTypes.Candidate && d.OwnerId == item.CandidateId && d.DocType == DocumentTypes.Pan && !d.IsDeleted)
+                .OrderByDescending(d => d.DocumentId)
+                .Select(d => new DocumentDto { DocumentId = d.DocumentId, FileName = d.OriginalFileName })
+                .FirstOrDefaultAsync(ct);
+            var resume = await CurrentResumes.ForApplicationAsync(_context, item.ApplicationId, item.CandidateId, ct); // this requisition's resume
 
             var dto = new CandidateDetailDto
             {
@@ -89,8 +89,8 @@ namespace Ats.Api.Logic.Services
                 ClientName = extra.ClientName,
                 RequisitionLocation = extra.Location,
                 RequisitionStatus = extra.Status,
-                Resume = Doc(DocumentTypes.Resume),
-                Pan = Doc(DocumentTypes.Pan)
+                Resume = resume is null ? null : new DocumentDto { DocumentId = resume.DocumentId, FileName = resume.OriginalFileName },
+                Pan = pan
             };
             foreach (var prop in typeof(CandidateListItemDto).GetProperties()) prop.SetValue(dto, prop.GetValue(item));
             return dto;
@@ -177,6 +177,38 @@ namespace Ats.Api.Logic.Services
                 events.Add(new TrackEventDto { Kind = TrackKinds.Keka, Title = "Entered in KEKA", ByName = Name(app.KekaPushedBy), At = Local(keka) });
 
             return events.OrderByDescending(e => e.At).ToList();
+        }
+
+        /// <summary>
+        /// Deletes a candidate added by mistake from one requisition (soft delete: the application is made inactive and
+        /// disappears from every screen; the person's profile and their other requisitions stay). Their open interviews on
+        /// this requisition are cancelled. Recruiters: own requisitions; HR Manager: all. Adding the same person to the
+        /// requisition again brings the profile back from the start (Not called / Pending).
+        /// </summary>
+        public async Task DeleteCandidateAsync(int applicationId, CancellationToken ct)
+        {
+            var me = CurrentUserContextHelper.GetRequiredUser();
+            var application = await Visible(me).AsTracking()
+                .Include(a => a.Candidate)
+                .Include(a => a.Requisition)
+                .FirstOrDefaultAsync(a => a.ApplicationId == applicationId, ct)
+                ?? throw new DataNotFoundException("The candidate was not found.");
+
+            application.IsActive = false;
+            application.ModifiedBy = me.UserId;
+            application.ModifiedOn = DateTime.UtcNow;
+            var cancelled = await OpenInterviews.CancelAsync(_context, [application.ApplicationId], PipelineMessages.CandidateDeleted, me.UserId, ct);
+            _context.AuditLogs.Add(new AuditLog
+            {
+                EntityName = AuditActions.EntityCandidate,
+                EntityId = application.CandidateId,
+                Action = AuditActions.Update,
+                Summary = $"{application.Candidate.FullName} deleted from {application.Requisition.ReqCode}",
+                ChangedBy = me.UserId
+            });
+            await _context.SaveChangesAsync(ct);
+            _log.LogInformation("Application {ApplicationId} deleted (made inactive) by user {UserId}; {Cancelled} open interview(s) cancelled",
+                applicationId, me.UserId, cancelled);
         }
 
         /// <summary>MatchedSkills is a JSON array of skill names, e.g. ["SAP HCM","Payroll"].</summary>

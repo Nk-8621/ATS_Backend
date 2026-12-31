@@ -58,6 +58,30 @@ namespace Ats.Api.Controllers
             catch (Exception ex) { return _log.CreateHttpException("Error in GetPanel API", ex); }
         }
 
+        /// <summary>Adds an interview panel member (name required; title, department, email optional; email unique).</summary>
+        [HttpPost("api/interview-panel")]
+        [ProducesResponseType(typeof(InterviewerDto), StatusCodes.Status200OK)]
+        [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
+        public async Task<IActionResult> AddPanelMember([FromBody] AddPanelMemberDto? request, CancellationToken ct)
+        {
+            try { return Ok(await _interviewService.AddPanelMemberAsync(request, ct)); }
+            catch (Exception ex) { return _log.CreateHttpException("Error in AddPanelMember API", ex); }
+        }
+
+        /// <summary>Removes a panel member from the panel (soft delete: kept on their past and booked interviews).</summary>
+        [HttpDelete("api/interview-panel/{interviewerId:int}")]
+        [ProducesResponseType(StatusCodes.Status204NoContent)]
+        [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
+        public async Task<IActionResult> DeletePanelMember(int interviewerId, CancellationToken ct)
+        {
+            try
+            {
+                await _interviewService.DeletePanelMemberAsync(interviewerId, ct);
+                return NoContent();
+            }
+            catch (Exception ex) { return _log.CreateHttpException("Error in DeletePanelMember API", ex); }
+        }
+
         /// <summary>Active interviews on a day (yyyy-MM-dd), for clash checks while scheduling.</summary>
         [HttpGet("api/interviews/busy")]
         [ProducesResponseType(typeof(List<BusySlotDto>), StatusCodes.Status200OK)]

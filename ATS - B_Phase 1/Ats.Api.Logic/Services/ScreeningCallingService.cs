@@ -159,6 +159,14 @@ namespace Ats.Api.Logic.Services
                 throw new DataNotFoundException(
                     "The application was not found.");
             }
+            // Call status moves forward only (see CallStatusRules); the HR Manager can correct it.
+            if (!CallStatusRules.CanMove(application.CallStatusId, request.CallStatusId, me.IsHrManager))
+            {
+                var invalid = new ValidationErrors();
+                invalid.Add("callStatusId", $"The call status cannot go back from {application.CallStatus.Name} to {newCallStatus!.Name}. Ask the HR Manager if it needs a correction.");
+                invalid.ThrowIfAny();
+            }
+
             PipelineStage? newStage = null;
 
             if (newStageId.HasValue)

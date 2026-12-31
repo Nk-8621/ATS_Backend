@@ -153,16 +153,12 @@ namespace Ats.Api.Logic.Services
         /// <summary>Adds an already saved candidate to this requisition (their saved details are kept), unless they are on it already.</summary>
         private async Task<ProfileDto> AddExistingCandidateAsync(Requisition requisition, Candidate existing, UserDetail me, CancellationToken ct)
         {
-            var onThis = await _context.CandidateApplications.AsNoTracking()
-                .Where(a => a.CandidateId == existing.CandidateId && a.RequisitionId == requisition.RequisitionId)
-                .Select(a => new { a.IsActive, a.CreatedOn, a.CreatedBy })
-                .FirstOrDefaultAsync(ct);
-            if (onThis is not null)
+            var onThis = await _context.CandidateApplications.AsTracking()
+                .FirstOrDefaultAsync(a => a.CandidateId == existing.CandidateId && a.RequisitionId == requisition.RequisitionId, ct);
+            if (onThis is { IsActive: true })
             {
                 var addedBy = await _context.Users.AsNoTracking().Where(u => u.UserId == onThis.CreatedBy).Select(u => u.FullName).FirstOrDefaultAsync(ct);
-                var message = onThis.IsActive
-                    ? $"{existing.FullName} is already on {requisition.ReqCode} (added by {addedBy ?? "another user"} on {onThis.CreatedOn:dd MMM yyyy})."
-                    : $"{existing.FullName} was added to {requisition.ReqCode} earlier and removed; restore that profile instead of adding it again.";
+                var message = $"{existing.FullName} is already on {requisition.ReqCode} (added by {addedBy ?? "another user"} on {onThis.CreatedOn:dd MMM yyyy}).";
                 throw new ValidationFailedException(new Dictionary<string, string[]>
                 {
                     ["mobile"] = [message],
@@ -170,18 +166,31 @@ namespace Ats.Api.Logic.Services
                 }, message);
             }
 
-            var application = new CandidateApplication
+            if (onThis is not null)
             {
-                RequisitionId = requisition.RequisitionId,
-                CandidateId = existing.CandidateId,
-                CallStatusId = ApplicationDefaults.CallStatusNotCalled,
-                ScreeningStatusId = ApplicationDefaults.ScreeningPending,
-                StageId = null,
-                IsActive = true,
-                CreatedBy = me.UserId
-            };
-            _context.CandidateApplications.Add(application);
-            AddAudit(existing.CandidateId, AuditActions.Update, $"Existing profile added to {requisition.ReqCode}: {existing.FullName}", me.UserId);
+                // Deleted from this requisition earlier (application inactive): bring it back from the start.
+                onThis.IsActive = true;
+                onThis.CallStatusId = ApplicationDefaults.CallStatusNotCalled;
+                onThis.ScreeningStatusId = ApplicationDefaults.ScreeningPending;
+                onThis.StageId = null;
+                onThis.ModifiedBy = me.UserId;
+                onThis.ModifiedOn = DateTime.UtcNow;
+                AddAudit(existing.CandidateId, AuditActions.Update, $"Deleted profile added back to {requisition.ReqCode}: {existing.FullName}", me.UserId);
+            }
+            else
+            {
+                _context.CandidateApplications.Add(new CandidateApplication
+                {
+                    RequisitionId = requisition.RequisitionId,
+                    CandidateId = existing.CandidateId,
+                    CallStatusId = ApplicationDefaults.CallStatusNotCalled,
+                    ScreeningStatusId = ApplicationDefaults.ScreeningPending,
+                    StageId = null,
+                    IsActive = true,
+                    CreatedBy = me.UserId
+                });
+                AddAudit(existing.CandidateId, AuditActions.Update, $"Existing profile added to {requisition.ReqCode}: {existing.FullName}", me.UserId);
+            }
             await SaveChangesCheckingDuplicatesAsync(ct);
 
             _log.LogInformation("Existing candidate {CandidateId} added to {ReqCode} by user {UserId}", existing.CandidateId, requisition.ReqCode, me.UserId);
@@ -232,13 +241,16 @@ namespace Ats.Api.Logic.Services
         {
             var me = CurrentUserContextHelper.GetRequiredUser();
             await GetVisibleRequisitionAsync(me, requisitionId, ct);
-            await EnsureProfileOnRequisitionAsync(requisitionId, candidateId, ct);
+            var applicationId = await EnsureProfileOnRequisitionAsync(requisitionId, candidateId, ct);
 
-            var document = await _context.Documents
-                .Where(d => d.OwnerType == DocumentOwnerTypes.Candidate && d.OwnerId == candidateId
-                         && d.DocType == docType && !d.IsDeleted)
-                .OrderByDescending(d => d.DocumentId)
-                .FirstOrDefaultAsync(ct)
+            // Resume: this requisition's own (or the older one); PAN: the candidate's.
+            var document = (docType == DocumentTypes.Resume
+                    ? await CurrentResumes.ForApplicationAsync(_context, applicationId, candidateId, ct)
+                    : await _context.Documents
+                        .Where(d => d.OwnerType == DocumentOwnerTypes.Candidate && d.OwnerId == candidateId
+                                 && d.DocType == docType && !d.IsDeleted)
+                        .OrderByDescending(d => d.DocumentId)
+                        .FirstOrDefaultAsync(ct))
                 ?? throw new DataNotFoundException($"No {what} is attached to this profile.");
 
             var path = _fileStorage.GetFullPath(docType, document.StoredFileName);
@@ -258,8 +270,9 @@ namespace Ats.Api.Logic.Services
         {
             var me = CurrentUserContextHelper.GetRequiredUser();
             var requisition = await GetVisibleRequisitionAsync(me, requisitionId, ct);
-            await EnsureProfileOnRequisitionAsync(requisitionId, candidateId, ct);
+            var applicationId = await EnsureProfileOnRequisitionAsync(requisitionId, candidateId, ct);
             var valid = await UploadedFileValidator.ValidateAsync(file, allowedTypes, field, ct);
+            var isResume = docType == DocumentTypes.Resume;
 
             // Save the file first; remove it again if the database save fails.
             var storedFileName = $"{Guid.NewGuid():N}{valid.Extension}";
@@ -272,6 +285,7 @@ namespace Ats.Api.Logic.Services
             {
                 OwnerType = DocumentOwnerTypes.Candidate,
                 OwnerId = candidateId,
+                ApplicationId = isResume ? applicationId : null, // one resume per requisition; PAN stays per candidate
                 DocType = docType,
                 OriginalFileName = valid.OriginalFileName,
                 StoredFileName = storedFileName,
@@ -283,10 +297,13 @@ namespace Ats.Api.Logic.Services
 
             try
             {
+                // Replaces this requisition's resume only (the candidate's other requisitions keep theirs, and the older
+                // shared resume stays for them); a PAN copy replaces the candidate's PAN.
                 var previous = await _context.Documents
                     .AsTracking()
                     .Where(d => d.OwnerType == DocumentOwnerTypes.Candidate && d.OwnerId == candidateId
-                             && d.DocType == docType && !d.IsDeleted)
+                             && d.DocType == docType && !d.IsDeleted
+                             && (!isResume || d.ApplicationId == applicationId))
                     .ToListAsync(ct);
                 previous.ForEach(d => d.IsDeleted = true); // keep old rows and files for history
 
@@ -313,14 +330,14 @@ namespace Ats.Api.Logic.Services
                 .FirstOrDefaultAsync(r => r.RequisitionId == requisitionId, ct)
             ?? throw new DataNotFoundException("The requisition was not found.");
 
-        private async Task EnsureProfileOnRequisitionAsync(int requisitionId, int candidateId, CancellationToken ct)
+        /// <summary>Checks the candidate is on the requisition and returns the ApplicationId.</summary>
+        private async Task<int> EnsureProfileOnRequisitionAsync(int requisitionId, int candidateId, CancellationToken ct)
         {
-            var exists = await _context.CandidateApplications
-                .AnyAsync(a => a.RequisitionId == requisitionId && a.CandidateId == candidateId && a.IsActive, ct);
-            if (!exists)
-            {
-                throw new DataNotFoundException("The profile was not found on this requisition.");
-            }
+            var applicationId = await _context.CandidateApplications
+                .Where(a => a.RequisitionId == requisitionId && a.CandidateId == candidateId && a.IsActive)
+                .Select(a => (int?)a.ApplicationId)
+                .FirstOrDefaultAsync(ct);
+            return applicationId ?? throw new DataNotFoundException("The profile was not found on this requisition.");
         }
 
         private async Task<ProfileDto> GetProfileAsync(int requisitionId, int candidateId, CancellationToken ct)
@@ -341,18 +358,19 @@ namespace Ats.Api.Logic.Services
             if (profiles.Count == 0) return;
             var candidateIds = profiles.Select(p => p.CandidateId).Distinct().ToList();
 
-            var documents = await _context.Documents
-                .Where(d => d.OwnerType == DocumentOwnerTypes.Candidate && candidateIds.Contains(d.OwnerId) && !d.IsDeleted)
+            var pans = await _context.Documents
+                .Where(d => d.OwnerType == DocumentOwnerTypes.Candidate && d.DocType == DocumentTypes.Pan
+                         && candidateIds.Contains(d.OwnerId) && !d.IsDeleted)
                 .OrderByDescending(d => d.DocumentId)
                 .ToListAsync(ct);
+            var resumes = await CurrentResumes.ForApplicationsAsync(_context, profiles.Select(p => (p.ApplicationId, p.CandidateId)).ToList(), ct);
 
             var scores = await _atsScoreService.GetLatestAsync(profiles.Select(p => p.ApplicationId).ToList(), ct);
 
             foreach (var profile in profiles)
             {
-                var mine = documents.Where(d => d.OwnerId == profile.CandidateId).ToList();
-                profile.Resume = ToDto(mine.FirstOrDefault(d => d.DocType == DocumentTypes.Resume));
-                profile.Pan = ToDto(mine.FirstOrDefault(d => d.DocType == DocumentTypes.Pan));
+                profile.Resume = ToDto(resumes.GetValueOrDefault(profile.ApplicationId));
+                profile.Pan = ToDto(pans.FirstOrDefault(d => d.OwnerId == profile.CandidateId));
                 profile.AtsScore = scores.GetValueOrDefault(profile.ApplicationId);
             }
 

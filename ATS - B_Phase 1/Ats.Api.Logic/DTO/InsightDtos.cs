@@ -36,6 +36,9 @@ namespace Ats.Api.Logic.DTO
         public DateTime? CallbackAt { get; set; }
         public DateTime? KekaPushedOn { get; set; }
         public DateTime CreatedOn { get; set; }
+
+        /// <summary>Always false in lists: deleted candidates (application made inactive) are left out.</summary>
+        public bool IsDeleted { get; set; }
     }
 
     /// <summary>GET /api/candidates/{applicationId}: the candidate record page.</summary>

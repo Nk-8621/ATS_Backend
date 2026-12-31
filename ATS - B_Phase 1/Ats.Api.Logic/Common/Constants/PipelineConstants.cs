@@ -127,6 +127,7 @@ namespace Ats.Api.Logic.Common.Constants
         public const string ClientHireOnly = "Client Submitted and client rounds are only for client-hire requisitions. This requisition is an in-house hire.";
         /// <summary>Cancel reason of the open interviews when a candidate is rejected (agreed 23 Dec).</summary>
         public const string CandidateRejected = "Candidate rejected";
+        public const string CandidateDeleted = "Candidate deleted";
         /// <summary>Cancel reason of the rounds after the new stage when the HR Manager moves a candidate back, reopens or switches track.</summary>
         public const string StageChangedByHr = "Stage changed by HR Manager";
     }

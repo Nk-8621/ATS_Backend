@@ -9,5 +9,6 @@ namespace Ats.Api.Logic.Abstractions
         Task<CandidateListItemDto> MarkKekaPushedAsync(int applicationId, CancellationToken ct);
         Task<CandidateDetailDto> GetCandidateAsync(int applicationId, CancellationToken ct);
         Task<List<TrackEventDto>> GetTrackAsync(int applicationId, CancellationToken ct);
+        Task DeleteCandidateAsync(int applicationId, CancellationToken ct);
     }
 }
